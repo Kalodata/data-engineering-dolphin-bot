@@ -13,6 +13,7 @@ import {
   putSlowSqlBundle,
   encodeSlowSqlOption,
 } from "./slow_sql_store.mjs";
+import { isAuctionChainTask } from "./cloud_code_fix.mjs";
 
 export function newNonce() {
   return crypto.randomBytes(12).toString("hex");
@@ -139,6 +140,8 @@ export function alertCard({
   fixes = [],
   dsReadonly = true,
   projectCode = "",
+  allowAutoFix = false,
+  sqlFile = "",
 } = {}) {
   const sev = String(severity || "P2").toUpperCase();
   const template = sev === "P1" ? "red" : sev === "P3" ? "green" : "orange";
@@ -198,6 +201,25 @@ export function alertCard({
     allowRerun === false ||
     doLines.some((f) => /不要重跑|禁止重跑|勿重跑/i.test(f));
   const actions = [];
+  // 竞拍链 SQL 类失败：一键修复（Cloud Agent 自动定位+提 PR）
+  if (allowAutoFix && sqlFile && processInstanceId) {
+    actions.push(
+      button({
+        label: "一键修复提PR",
+        action: "auto_fix_request",
+        type: "primary",
+        value: withProjectCode(
+          {
+            processInstanceId: String(processInstanceId),
+            taskId: taskId ? String(taskId) : "",
+            sqlFile: String(sqlFile),
+            taskName: String(taskName || ""),
+          },
+          projectCode,
+        ),
+      }),
+    );
+  }
   // Bot one-click first
   if (processInstanceId && !dsReadonly && !forbidRerun) {
     actions.push(
@@ -1161,6 +1183,11 @@ export function buildAlertCardFromReportFields(fields = {}) {
     fixes: classification?.fixes || [],
     dsReadonly: Boolean(dsReadonly),
     projectCode,
+    allowAutoFix: isAuctionChainTask(
+      task?.name,
+      repoAnalysis?.relativePath || classification?.sqlFile || "",
+    ),
+    sqlFile: repoAnalysis?.relativePath || classification?.sqlFile || "",
   });
 }
 
