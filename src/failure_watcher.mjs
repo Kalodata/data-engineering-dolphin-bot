@@ -22,25 +22,63 @@ import { needsAutoProbe, autoProbeAlert } from "./alert_auto_probe.mjs";
 export const AUCTION_LIVE_ALERT_CHAT_ID = "oc_0608a5f17e3677f24e6f3409503c03b1";
 
 /**
- * 竞拍直播链路：工作流/任务/脚本命中 auction/竞拍。
- * products_auction（盲盒）已下线，不算这条链路。
+ * 竞拍直播专用链路。不要用 auction 关键词分流：叶子任务都在通用
+ * TASK_SCRIPT_UNIT 里，可靠锚点是 DS 实例 varPool 里的 task_script。
+ * 共享上游（如 scraper_live_collection）不在这里分流。
  */
-export function isAuctionLiveChainAlert({
-  taskName = "",
-  workflowName = "",
-  sqlFile = "",
-} = {}) {
-  const blob = [taskName, workflowName, sqlFile]
-    .map((s) => String(s || ""))
-    .join("\n");
-  if (!blob.trim()) return false;
-  if (
-    /products_auction/i.test(blob) &&
-    !/live_auction|detail_auction|products_bid|app_live_auction|竞拍/i.test(blob)
-  ) {
-    return false;
+export const AUCTION_LIVE_TASK_SCRIPTS = new Set([
+  // DS task_script is usually the sub-process node name (without layer dir).
+  "dwd_scraper_live_auction",
+  "dwm_live_auction",
+  "dws_live_auction",
+  "ads_live_auction",
+  // Repo-path forms appear in parsed sqlFile fallback and some export nodes.
+  "dwd/dwd_scraper_live_auction",
+  "dwm/dwm_live_auction",
+  "dws/dws_live_auction",
+  "ads/ads_live_auction",
+  "output/clickhouse/app_live_auction",
+]);
+
+function parseJsonMaybe(value) {
+  if (Array.isArray(value)) return value;
+  if (typeof value !== "string" || !value.trim()) return null;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return null;
   }
-  return /竞拍|auction/i.test(blob);
+}
+
+export function normalizeTaskScriptPath(value) {
+  return String(value || "")
+    .trim()
+    .replace(/^['"]+|['"]+$/g, "")
+    .replace(/\\/g, "/")
+    .replace(/^\.\/+/, "")
+    .replace(/^\/+/, "")
+    .replace(/^sql\//i, "")
+    .replace(/\.sql$/i, "")
+    .replace(/\/+$/, "")
+    .toLowerCase();
+}
+
+export function extractTaskScript(task) {
+  for (const rawPool of [task?.varPool, task?.dependency?.varPool]) {
+    const pool = parseJsonMaybe(rawPool);
+    if (!Array.isArray(pool)) continue;
+    const hit = pool.find((item) => String(item?.prop || "") === "task_script");
+    if (hit?.value) return String(hit.value);
+  }
+  return "";
+}
+
+/** Exact hard routing only; task/workflow names are deliberately ignored. */
+export function isAuctionLiveChainAlert({ task = null, sqlFile = "" } = {}) {
+  const candidates = [extractTaskScript(task), sqlFile]
+    .map(normalizeTaskScriptPath)
+    .filter(Boolean);
+  return candidates.some((script) => AUCTION_LIVE_TASK_SCRIPTS.has(script));
 }
 
 /** Noise tasks that fire often but are not real workflow alerts. */
@@ -709,8 +747,7 @@ export async function collectNewFailureAlerts(ds, options = {}) {
       category: classification.category,
       probed: Boolean(agentText) || classification.probeSource === "agent",
       auctionLive: isAuctionLiveChainAlert({
-        taskName: task?.name,
-        workflowName: inst?.name,
+        task,
         sqlFile: repoAnalysis?.relativePath || classification.sqlFile || "",
       }),
     });
@@ -947,8 +984,7 @@ export async function materializeTaskAlert(ds, event = {}, options = {}) {
     category: classification.category,
     probed: Boolean(agentText) || classification.probeSource === "agent",
     auctionLive: isAuctionLiveChainAlert({
-      taskName: task?.name,
-      workflowName: inst?.name,
+      task,
       sqlFile: repoAnalysis?.relativePath || classification.sqlFile || "",
     }),
   };

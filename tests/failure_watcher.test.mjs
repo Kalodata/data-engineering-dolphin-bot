@@ -418,17 +418,41 @@ test("evaluateSelfHeal holds while retry attempt is RUNNING", () => {
   assert.equal(d.reason, "retry_running");
 });
 
-test("auction live chain detection excludes offline products_auction blind-box", () => {
+test("auction live chain detection uses exact task_script whitelist", () => {
+  const withTaskScript = (script) => ({
+    varPool: JSON.stringify([
+      { prop: "task_script", direct: "IN", type: "VARCHAR", value: script },
+    ]),
+  });
+  for (const script of [
+    // Actual DS task_script values are usually node names without layer dir.
+    "dwd_scraper_live_auction",
+    "dwm_live_auction",
+    "dws_live_auction",
+    "ads_live_auction",
+    "output/clickhouse/app_live_auction.sql",
+  ]) {
+    assert.equal(isAuctionLiveChainAlert({ task: withTaskScript(script) }), true, script);
+  }
+
+  for (const sqlFile of [
+    "dwd/dwd_scraper_live_auction.sql",
+    "dwm_live_auction.sql",
+    "sql/dwm/dwm_live_auction.sql",
+    "dws/dws_live_auction.sql",
+    "ads/ads_live_auction.sql",
+    "output/clickhouse/app_live_auction.sql",
+  ]) {
+    assert.equal(isAuctionLiveChainAlert({ sqlFile }), true, sqlFile);
+  }
   assert.equal(
-    isAuctionLiveChainAlert({
-      taskName: "JDBC TASK ads_live_auction",
-      sqlFile: "ads/ads_live_auction.sql",
-    }),
-    true,
+    isAuctionLiveChainAlert({ taskName: "JDBC TASK ads_live_auction" }),
+    false,
+    "task/workflow names must not be used",
   );
-  assert.equal(isAuctionLiveChainAlert({ workflowName: "tiktok_竞拍_daily" }), true);
+  assert.equal(isAuctionLiveChainAlert({ workflowName: "tiktok_竞拍_daily" }), false);
   assert.equal(
-    isAuctionLiveChainAlert({ taskName: "QUALITY TASK", sqlFile: "dwd/dwd_product_info.sql" }),
+    isAuctionLiveChainAlert({ sqlFile: "ads/ads_live_auction_snapshot.sql" }),
     false,
   );
   assert.equal(
