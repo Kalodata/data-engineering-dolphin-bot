@@ -248,7 +248,8 @@ test("failedListCard and slowJobsCard buttons", () => {
   const sb = JSON.stringify(s);
   assert.doesNotMatch(sb, /"action":"diagnose"/);
   assert.doesNotMatch(sb, /"action":"rerun_request"/);
-  assert.doesNotMatch(sb, /为什么慢|slow_why/);
+  assert.doesNotMatch(sb, /"action":"slow_why"/);
+  assert.match(sb, /agent_interpret_slow/);
   assert.match(sb, /slow_sql_detail/);
   assert.match(sb, /最慢 Beeline SQL|跨数仓 job/);
   assert.match(sb, /dwd_scraper_product_sku_props/);

@@ -160,7 +160,10 @@ export function startCardCallbackServer({
         );
         setImmediate(() => {
           Promise.resolve(onAction(action)).catch((error) => {
-            log(`[card-callback] async ${action.action}: ${error.message}`);
+            // Toast already ACKed; handler should sendText failures. Log for ECS.
+            log(
+              `[card-callback] async ${action.action} failed: ${error.message}`,
+            );
           });
         });
         return;
@@ -203,6 +206,7 @@ export function isSlowCardAction(name) {
     "fs_drill_confirm",
     "fs_quality_confirm",
     "fs_quality_skip",
+    "auto_fix_request",
   ].includes(String(name || ""));
 }
 

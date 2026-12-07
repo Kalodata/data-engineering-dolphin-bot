@@ -64,6 +64,7 @@ import {
   runCloudCodeAnalysis,
   resolveCloudReposForCodeAnalysis,
 } from "./cloud_code_analysis.mjs";
+import { runCloudCodeFix } from "./cloud_code_fix.mjs";
 import {
   formatAlertReport,
   formatAlertCard,
@@ -137,6 +138,7 @@ const HELP_TEXT = `可以直接打字，自然语言交给 Agent（不固定句�
 换任务发「新话题」可清空 Chat 续聊上下文。`;
 
 const CONFIRM_TTL_MS = 5 * 60 * 1000;
+const autoFixInFlightByKey = new Map();
 const pendingConfirms = createConfirmStore({ ttlMs: CONFIRM_TTL_MS });
 
 /** Unified per-chat slots + lastResult (slow cache, ids, summary). */
@@ -2516,7 +2518,7 @@ async function maybeAttachCloudCodeAnalysis({
 
 /**
  * @param {string} prompt
- * @param {{ model?: string, timeoutMs?: number, runtime?: "cloud"|"local", localCwd?: string, cloudRepos?: Array<{url:string,startingRef?:string}>, mcpServers?: object|null, cancellable?: boolean, chatId?: string, resumeChat?: boolean }} opts
+ * @param {{ model?: string, timeoutMs?: number, runtime?: "cloud"|"local", localCwd?: string, cloudRepos?: Array<{url:string,startingRef?:string}>, mcpServers?: object|null, cancellable?: boolean, chatId?: string, resumeChat?: boolean, autoCreatePR?: boolean }} opts
  */
 async function runCursor(prompt, opts = {}) {
   const {
@@ -2529,6 +2531,7 @@ async function runCursor(prompt, opts = {}) {
     cancellable = false,
     chatId = null,
     resumeChat = false,
+    autoCreatePR = false,
   } = opts;
   if (!process.env.CURSOR_API_KEY) {
     throw new Error("CURSOR_API_KEY is required for chat / /alert / /ask（写在项目 .env）");
@@ -2540,7 +2543,7 @@ async function runCursor(prompt, opts = {}) {
     runtime,
     localCwd,
     cloudRepos,
-    autoCreatePR: false,
+    autoCreatePR: Boolean(autoCreatePR),
     mcpServers,
   });
   const mcpLabel = mcpServers ? Object.keys(mcpServers).join(",") : "none";
@@ -3311,6 +3314,79 @@ async function handleCardAction(action) {
         else if (action.openId) await sendText({ userId: action.openId, text: markdown });
       }
       return { toast: { type: "success", content: `SQL #${row.jobId || "?"}` } };
+    }
+
+    if (name === "auto_fix_request") {
+      const processInstanceId = Number(v.processInstanceId);
+      const fixTaskId = v.taskId ? Number(v.taskId) : null;
+      const sqlFile = String(v.sqlFile || "");
+      const taskName = String(v.taskName || "");
+      if (!processInstanceId || !sqlFile) {
+        return { toast: { type: "error", content: "缺少实例或脚本信息" } };
+      }
+      const dedupeKey = `${processInstanceId}:${fixTaskId || ""}`;
+      if (autoFixInFlightByKey.has(dedupeKey)) {
+        return { toast: { type: "info", content: "该任务修复已在进行中" } };
+      }
+      autoFixInFlightByKey.set(dedupeKey, Date.now());
+      const fixProjectCode = getEffectiveProjectCode(chatId, v.projectCode || null, config);
+      const target = chatId ? { chatId } : { userId: action.openId };
+      (async () => {
+        try {
+          await sendMarkdown({
+            ...target,
+            markdown: `🔧 **修复 Agent 已启动**\n任务 #${fixTaskId || "?"} ${taskName}\n脚本：\`${sqlFile}\`\n自动定位根因，能修会直接开 PR 推给你（几分钟）。`,
+          });
+          const ds = getDsClient(config);
+          let logText = "";
+          try {
+            if (fixTaskId) logText = await ds.getTaskLogChunks(fixTaskId);
+          } catch (e) {
+            console.error(`[auto_fix] getTaskLogChunks: ${e.message}`);
+          }
+          let dataDate = "";
+          try {
+            const inst = await ds.getProcessInstance(processInstanceId);
+            dataDate = getGlobalParam(inst, "data_date") || "";
+          } catch {}
+          const cloudRepos = resolveCloudReposForCodeAnalysis(config, {
+            sessionProjectKey:
+              (chatId && sessionProjectByChat.get(chatId)) || config.defaultCloudRepoKey || "tiktok",
+            projectCode: fixProjectCode || config.dsProjectCode || "",
+          });
+          const result = await runCloudCodeFix({
+            runAgent: runCursor,
+            model: config.model,
+            timeoutMs: 15 * 60 * 1000,
+            cloudRepos,
+            sqlFile,
+            category: "",
+            logText,
+            taskName,
+            dataDate,
+          });
+          if (result.prUrl) {
+            await sendMarkdown({
+              ...target,
+              markdown: `✅ **修复 PR 已开**\n${result.prUrl}\n\n**Agent 根因判断：**\n${result.notes || "（无）"}\n\n下一步：找人 approve 合并 → 回告警卡点「一键重跑」`,
+            });
+          } else {
+            const reason = result.noPrReason || result.error || result.message || "Agent 未产出 PR";
+            await sendMarkdown({
+              ...target,
+              markdown: `ℹ️ **未自动提 PR**\n原因：${reason}\n${result.notes ? `\n**Agent 分析：**\n${result.notes}` : ""}\n\n可点「诊断」看详情或手动处理`,
+            });
+          }
+        } catch (e) {
+          console.error(`[auto_fix] failed: ${e.message}`);
+          try {
+            await sendMarkdown({ ...target, markdown: `⚠️ 修复 Agent 异常：${String(e.message).slice(0, 150)}` });
+          } catch {}
+        } finally {
+          autoFixInFlightByKey.delete(dedupeKey);
+        }
+      })();
+      return { toast: { type: "info", content: "修复 Agent 启动中" } };
     }
 
     if (name === "rerun_request") {
