@@ -3345,9 +3345,19 @@ async function handleCardAction(action) {
             console.error(`[auto_fix] getTaskLogChunks: ${e.message}`);
           }
           let dataDate = "";
+          const varsMap = {};
           try {
             const inst = await ds.getProcessInstance(processInstanceId);
             dataDate = getGlobalParam(inst, "data_date") || "";
+            const gp =
+              typeof inst?.globalParams === "string"
+                ? JSON.parse(inst.globalParams)
+                : inst?.globalParams;
+            if (Array.isArray(gp)) {
+              for (const p of gp) {
+                if (p?.prop) varsMap[p.prop] = String(p.value ?? "");
+              }
+            }
           } catch {}
           const cloudRepos = resolveCloudReposForCodeAnalysis(config, {
             sessionProjectKey:
@@ -3362,6 +3372,7 @@ async function handleCardAction(action) {
             sqlFile,
             category: "",
             logText,
+            varsMap,
             taskName,
             dataDate,
           });
