@@ -66,6 +66,7 @@ import {
 } from "./cloud_code_analysis.mjs";
 import { runCloudCodeFix } from "./cloud_code_fix.mjs";
 import {
+  AUCTION_LIVE_ALERT_CHAT_ID,
   formatAlertReport,
   formatAlertCard,
   materializeTaskAlert,
@@ -283,6 +284,7 @@ export function loadConfig(configPath) {
         autoRegister: w.auto_register !== false,
         notifyUserIds: Array.isArray(w.notify_user_ids) ? w.notify_user_ids : [],
         notifyChatIds: Array.isArray(w.notify_chat_ids) ? w.notify_chat_ids : [],
+        auctionLiveChatId: String(w.auction_live_chat_id || AUCTION_LIVE_ALERT_CHAT_ID),
         statePath,
         dedupePath: path.resolve(
           path.dirname(resolvedConfigPath),

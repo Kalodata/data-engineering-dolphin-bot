@@ -5,11 +5,15 @@ import path from "node:path";
 import test from "node:test";
 
 import {
+  AUCTION_LIVE_ALERT_CHAT_ID,
   collectNewFailureAlerts,
   evaluateSelfHeal,
   formatAlertReport,
   alertFacingRepoLines,
+  isAuctionLiveChainAlert,
   isMeaningfulFailure,
+  routeAlertRecipients,
+  startFailureWatcher,
   withinLookback,
 } from "../src/failure_watcher.mjs";
 
@@ -412,4 +416,72 @@ test("evaluateSelfHeal holds while retry attempt is RUNNING", () => {
   });
   assert.equal(d.action, "hold");
   assert.equal(d.reason, "retry_running");
+});
+
+test("auction live chain detection excludes offline products_auction blind-box", () => {
+  assert.equal(
+    isAuctionLiveChainAlert({
+      taskName: "JDBC TASK ads_live_auction",
+      sqlFile: "ads/ads_live_auction.sql",
+    }),
+    true,
+  );
+  assert.equal(isAuctionLiveChainAlert({ workflowName: "tiktok_竞拍_daily" }), true);
+  assert.equal(
+    isAuctionLiveChainAlert({ taskName: "QUALITY TASK", sqlFile: "dwd/dwd_product_info.sql" }),
+    false,
+  );
+  assert.equal(
+    isAuctionLiveChainAlert({ taskName: "products_auction", sqlFile: "ads/products_auction.sql" }),
+    false,
+  );
+});
+
+test("auction live alerts route to dedicated chat with users as fallback only", () => {
+  const recipients = {
+    users: new Set(["ou_me", "ou_other"]),
+    chats: new Set(["oc_board"]),
+  };
+  const routed = routeAlertRecipients({ auctionLive: true }, recipients);
+  assert.equal(routed.users.size, 0);
+  assert.deepEqual([...routed.chats], [AUCTION_LIVE_ALERT_CHAT_ID]);
+  assert.deepEqual([...routed.fallbackUsers].sort(), ["ou_me", "ou_other"]);
+
+  const normal = routeAlertRecipients({ auctionLive: false }, recipients);
+  assert.equal(normal.users.has("ou_me"), true);
+  assert.equal(normal.chats.has("oc_board"), true);
+  assert.equal(normal.chats.has(AUCTION_LIVE_ALERT_CHAT_ID), false);
+  assert.equal(normal.fallbackUsers.size, 0);
+});
+
+test("auction notify falls back to notify users when dedicated chat send fails", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "alert-route-"));
+  const sent = [];
+  const watcher = startFailureWatcher({
+    getDs: () => null,
+    config: {
+      alertWatch: {
+        enabled: true,
+        intervalSeconds: 9999,
+        statePath: path.join(dir, "state.json"),
+        notifyUserIds: ["ou_me"],
+        notifyChatIds: [],
+        auctionLiveChatId: "oc_auction",
+      },
+    },
+    sendText: async ({ chatId, userId, text }) => {
+      if (chatId) throw new Error("group unavailable");
+      sent.push({ userId, text });
+    },
+    log: () => {},
+  });
+  watcher.stop();
+  const result = await watcher.notifyAlert({
+    auctionLive: true,
+    taskId: 1,
+    processInstanceId: 2,
+    text: "auction failed",
+  });
+  assert.equal(result.sent, 1);
+  assert.deepEqual(sent, [{ userId: "ou_me", text: "auction failed" }]);
 });

@@ -18,6 +18,31 @@ import { analyzeSqlAgainstFailure } from "./sql_repo_analysis.mjs";
 import { buildAlertCardFromReportFields } from "./feishu_cards.mjs";
 import { needsAutoProbe, autoProbeAlert } from "./alert_auto_probe.mjs";
 
+/** Auction-live failures go to this dedicated chat instead of the general notify list. */
+export const AUCTION_LIVE_ALERT_CHAT_ID = "oc_0608a5f17e3677f24e6f3409503c03b1";
+
+/**
+ * 竞拍直播链路：工作流/任务/脚本命中 auction/竞拍。
+ * products_auction（盲盒）已下线，不算这条链路。
+ */
+export function isAuctionLiveChainAlert({
+  taskName = "",
+  workflowName = "",
+  sqlFile = "",
+} = {}) {
+  const blob = [taskName, workflowName, sqlFile]
+    .map((s) => String(s || ""))
+    .join("\n");
+  if (!blob.trim()) return false;
+  if (
+    /products_auction/i.test(blob) &&
+    !/live_auction|detail_auction|products_bid|app_live_auction|竞拍/i.test(blob)
+  ) {
+    return false;
+  }
+  return /竞拍|auction/i.test(blob);
+}
+
 /** Noise tasks that fire often but are not real workflow alerts. */
 const NOISE_NAME_RE = /^(ROUTER|CHECK VALID)$/i;
 const NOISE_TYPE_RE = /^(CONDITIONS|SWITCH|DEPENDENT)$/i;
@@ -683,6 +708,11 @@ export async function collectNewFailureAlerts(ds, options = {}) {
       card,
       category: classification.category,
       probed: Boolean(agentText) || classification.probeSource === "agent",
+      auctionLive: isAuctionLiveChainAlert({
+        taskName: task?.name,
+        workflowName: inst?.name,
+        sqlFile: repoAnalysis?.relativePath || classification.sqlFile || "",
+      }),
     });
     state.notified[String(task.id)] = now;
     dirty = true;
@@ -916,6 +946,11 @@ export async function materializeTaskAlert(ds, event = {}, options = {}) {
     card,
     category: classification.category,
     probed: Boolean(agentText) || classification.probeSource === "agent",
+    auctionLive: isAuctionLiveChainAlert({
+      taskName: task?.name,
+      workflowName: inst?.name,
+      sqlFile: repoAnalysis?.relativePath || classification.sqlFile || "",
+    }),
   };
 }
 
@@ -930,6 +965,28 @@ async function deliverAlert(sendText, { chatId, userId, alert }) {
     }
   }
   await sendText({ chatId, userId, text: alert.text });
+}
+
+/**
+ * Auction-live alerts go only to the dedicated chat. Keep the original users as
+ * fallback recipients so a group-send failure does not silently drop the alert.
+ */
+export function routeAlertRecipients(
+  alert,
+  recipients,
+  { auctionLiveChatId = AUCTION_LIVE_ALERT_CHAT_ID } = {},
+) {
+  const users =
+    recipients?.users instanceof Set ? recipients.users : new Set(recipients?.users || []);
+  const chats =
+    recipients?.chats instanceof Set ? recipients.chats : new Set(recipients?.chats || []);
+  if (!alert?.auctionLive) return { users, chats, fallbackUsers: new Set() };
+  const chatId = String(auctionLiveChatId || AUCTION_LIVE_ALERT_CHAT_ID).trim();
+  return {
+    users: new Set(),
+    chats: new Set(chatId ? [chatId] : []),
+    fallbackUsers: new Set(users),
+  };
 }
 
 export function startFailureWatcher({
@@ -1002,12 +1059,62 @@ export function startFailureWatcher({
     return changed;
   }
 
+  async function fanoutAlert(alert) {
+    const routed = routeAlertRecipients(alert, loadRecipients(), {
+      auctionLiveChatId: watch.auctionLiveChatId,
+    });
+    let sent = 0;
+
+    const sendToUser = async (userId, fallback = false) => {
+      try {
+        await deliverAlert(sendText, { userId, alert });
+        onAlertSent?.({ chatId: null, userId, alert });
+        log(
+          `[alert-watch] notified user ${userId}${fallback ? " (auction fallback)" : ""} task#${alert.taskId} wf#${alert.processInstanceId}`,
+        );
+        sent += 1;
+      } catch (error) {
+        log(`[alert-watch] send failed to user ${userId}: ${error.message}`);
+      }
+    };
+
+    for (const chatId of routed.chats) {
+      try {
+        await deliverAlert(sendText, { chatId, alert });
+        onAlertSent?.({ chatId, userId: null, alert });
+        log(
+          `[alert-watch] notified chat ${chatId} task#${alert.taskId} wf#${alert.processInstanceId}`,
+        );
+        sent += 1;
+      } catch (error) {
+        log(`[alert-watch] send failed to chat ${chatId}: ${error.message}`);
+      }
+    }
+
+    if (alert?.auctionLive) {
+      if (sent === 0) {
+        for (const userId of routed.fallbackUsers) {
+          await sendToUser(userId, true);
+        }
+      }
+      return sent;
+    }
+
+    // Preserve existing semantics: user-id fanout only when there are no chat recipients.
+    if (!routed.chats.size) {
+      for (const userId of routed.users) {
+        await sendToUser(userId);
+      }
+    }
+    return sent;
+  }
+
   const tick = async () => {
     if (stopped || running) return;
     running = true;
     try {
       const { users, chats } = loadRecipients();
-      if (!users.size && !chats.size) {
+      if (!users.size && !chats.size && !watch.auctionLiveChatId) {
         log("[alert-watch] no recipients yet — 私聊 bot 发任意消息以登记接收人");
         return;
       }
@@ -1042,36 +1149,13 @@ export function startFailureWatcher({
           `[alert-watch] self-heal filter: skipped=${result.skippedHealed || 0} designed=${result.skippedDesigned || 0} held=${result.held || 0}`,
         );
       }
+      let delivered = 0;
       for (const alert of result.alerts) {
-        for (const chatId of chats) {
-          try {
-            await deliverAlert(sendText, { chatId, alert });
-            onAlertSent?.({ chatId, userId: null, alert });
-            log(
-              `[alert-watch] notified chat ${chatId} task#${alert.taskId} wf#${alert.processInstanceId}`,
-            );
-          } catch (error) {
-            log(`[alert-watch] send failed to chat ${chatId}: ${error.message}`);
-          }
-        }
-        // Only use user-id when no chat recipients (chat-id is more reliable for p2p bots).
-        if (!chats.size) {
-          for (const userId of users) {
-            try {
-              await deliverAlert(sendText, { userId, alert });
-              onAlertSent?.({ chatId: null, userId, alert });
-              log(
-                `[alert-watch] notified user ${userId} task#${alert.taskId} wf#${alert.processInstanceId}`,
-              );
-            } catch (error) {
-              log(`[alert-watch] send failed to user ${userId}: ${error.message}`);
-            }
-          }
-        }
+        delivered += await fanoutAlert(alert);
       }
       if (result.alerts.length) {
         log(
-          `[alert-watch] sent ${result.alerts.length} alert(s); pending=${result.pending}`,
+          `[alert-watch] sent ${result.alerts.length} alert(s) fanout=${delivered}; pending=${result.pending}`,
         );
       }
     } catch (error) {
@@ -1098,20 +1182,7 @@ export function startFailureWatcher({
     registerRecipient,
     async notifyAlert(alert) {
       if (!alert?.text && !alert?.card) return { sent: 0 };
-      const { users, chats } = loadRecipients();
-      let sent = 0;
-      for (const chatId of chats) {
-        await deliverAlert(sendText, { chatId, alert });
-        onAlertSent?.({ chatId, userId: null, alert });
-        sent += 1;
-      }
-      if (!chats.size) {
-        for (const userId of users) {
-          await deliverAlert(sendText, { userId, alert });
-          onAlertSent?.({ chatId: null, userId, alert });
-          sent += 1;
-        }
-      }
+      const sent = await fanoutAlert(alert);
       return { sent };
     },
   };
