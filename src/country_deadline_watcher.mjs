@@ -44,7 +44,7 @@ async function readLatestInstances(ds, now, { maxPages = 10, pageSize = 50, quer
   const endDate = `${shiftDate(today, 1)} 00:00:00`;
   const signal = AbortSignal.timeout(queryTimeoutMs);
   for (let pageNo = 1; pageNo <= maxPages; pageNo += 1) {
-    const page = await ds.listProcessInstances({ pageNo, pageSize, searchVal: "TikTok天级任务-37", startDate, endDate, signal });
+    const page = await ds.listProcessInstances({ pageNo, pageSize, searchVal: "TikTok天级任务", startDate, endDate, signal });
     if (!Array.isArray(page?.totalList)) throw new Error("DS daily instance list is missing");
     const rows = page.totalList;
     const total = page.total == null ? null : Number(page.total);
@@ -52,7 +52,7 @@ async function readLatestInstances(ds, now, { maxPages = 10, pageSize = 50, quer
       if (!row.id || seen.has(row.id)) throw new Error("DS instance pagination repeated a row");
       seen.add(row.id);
     }
-    const daily = rows.filter((row) => /天级任务-37(?:-|$)/.test(String(row.name || "")));
+    const daily = rows.filter((row) => /天级任务-\d+(?:-|$)/.test(String(row.name || "")));
     for (let i = 0; i < daily.length; i += 10) {
       const details = await Promise.all(daily.slice(i, i + 10).map((row) => ds.getProcessInstance(row.id, undefined, { signal })));
       for (const inst of details) {
