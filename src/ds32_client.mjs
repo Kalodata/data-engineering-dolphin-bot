@@ -2386,7 +2386,7 @@ function isTieredOverdueTime(now = new Date()) {
 }
 
 /**
- * Multi-country daily board for TikTok天级任务-37 (or searchVal).
+ * Multi-country daily board for TikTok天级任务 (any definition version).
  * Answers「哪些国家在跑 / 各国到哪了」— not just RUNNING list.
  */
 export async function listCountryDailyBoard(
@@ -2394,7 +2394,7 @@ export async function listCountryDailyBoard(
   {
     now = new Date(),
     dayToken = null,
-    searchVal = "TikTok天级任务-37",
+    searchVal = "TikTok天级任务",
     knownCountries = null,
     maxPages = 3,
     pageSize = 50,
@@ -2425,7 +2425,7 @@ export async function listCountryDailyBoard(
   // Map<dataDate, Map<country, instance>>
   const latestByDateCountry = new Map();
   for (const row of pages) {
-    if (!/天级任务-37/.test(String(row.name || "")) && searchVal) {
+    if (!/天级任务-\d+(?:-|$)/.test(String(row.name || "")) && searchVal) {
       // keep if search was date-only
       if (!String(row.name || "").includes("天级")) continue;
     }
