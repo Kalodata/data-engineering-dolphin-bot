@@ -25,6 +25,7 @@
     "auto_register": true,
     "notify_chat_ids": [],
     "notify_user_ids": ["ou_xxx"],
+    "auction_live_chat_id": "oc_0608a5f17e3677f24e6f3409503c03b1",
     "dedupe_path": ".data/alert-dedupe.json"
   },
   "ds_alert_webhook": {
