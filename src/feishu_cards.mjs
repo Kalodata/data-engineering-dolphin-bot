@@ -95,7 +95,7 @@ export function welcomeCard({ dsReadonly = true } = {}) {
       md(
         "我可以帮你处理 DolphinScheduler 运维：\n" +
           "🔍 **查失败** — 最近 FAILURE 实例\n" +
-          "🩺 **诊断** — 日志摘录 + 成因 + 处置步骤\n" +
+          "🩺 **诊断** — 拉日志，由模型写出结论\n" +
           "🌍 **各国/单国进度** — 天级开跑到哪了\n" +
           "🐢 **慢任务** — stage / job 耗时\n" +
           "🔁 **重跑 / 强制成功 / 停止 / 暂停 / 恢复** — 需二次确认（不改工作流定义）\n" +
@@ -261,11 +261,13 @@ export function diagnoseCard({
   uiUrl = "",
   dsReadonly = true,
   projectCode = "",
+  narrative = "",
 } = {}) {
+  void category;
+  void verdict;
+  void mechanism;
+  void fixes;
   const lines = [
-    `**类别：** ${category || "?"}`,
-    verdict ? String(verdict) : null,
-    `**成因：** ${clip(mechanism || "?", 200)}`,
     uiLinkMd(uiUrl, processInstanceId) ||
       `**实例：** #${processInstanceId} ${clip(instName || "", 40)}（${instState || "?"}）`,
     instName && uiUrl
@@ -276,6 +278,8 @@ export function diagnoseCard({
   ].filter(Boolean);
 
   const els = [md(lines.join("\n"))];
+  const story = String(narrative || "").trim();
+  if (story) els.push(md(clip(story, 1800)));
   if (evidenceLines.length) {
     els.push(
       md(
@@ -296,19 +300,11 @@ export function diagnoseCard({
     if (facing.length) {
       els.push(
         md(
-          "**定责/验数：**\n" +
+          "**核对：**\n" +
             facing.map((l) => `· ${clip(l, 140)}`).join("\n"),
         ),
       );
     }
-  }
-  if (fixes.length) {
-    els.push(
-      md(
-        "**现在怎么做：**\n" +
-          fixes.map((f, i) => `${i + 1}. ${clip(f, 140)}`).join("\n"),
-      ),
-    );
   }
   if (extraFailed.length) {
     els.push(

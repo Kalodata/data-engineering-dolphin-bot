@@ -121,10 +121,6 @@ export async function gatherAlertEvidence(ds, { text = "", maxLogLines = 16 } = 
   });
 
   const evidenceLines = [];
-  if (classification.category) evidenceLines.push(`类别：${classification.category}`);
-  if (classification.cause || classification.where) {
-    evidenceLines.push(`成因：${classification.cause || classification.where}`);
-  }
   if (inst?.state) evidenceLines.push(`工作流状态：${inst.state}`);
   if (task?.name) evidenceLines.push(`任务名：${task.name}`);
   if (classification.sqlFile) evidenceLines.push(`脚本：${classification.sqlFile}`);
@@ -180,9 +176,9 @@ export function buildEvidenceAwareAlertPrompt(system, alertText, evidenceBlock) 
         evidenceBlock,
         "```",
         "",
-        "规则：先基于取证写结论；引用 1～3 行原始证据。",
-        "若取证偏弱：必须用只读 MCP（ds_get_log 看末尾、ds_list_tasks、ds_diagnose）自己补证，再给 one-shot 处置。",
-        "禁止输出「请你自己去看日志/去 UI 排查」；禁止空话「处理完后再重跑」。",
+        "下面是已经拉到的日志和任务信息。自己再查只读工具，写成给值班人看的结论。",
+        "不要输出「类别 / 判定 / 成因 / 现在做」这种分类模板。",
+        "不要执行重跑或强制成功。查不到的数就写没查到。",
         "",
       ].join("\n")
     : [
@@ -195,8 +191,6 @@ export function buildEvidenceAwareAlertPrompt(system, alertText, evidenceBlock) 
     `${system}\n\n---\n\n` +
     evidenceSection +
     `## 本条告警原文\n\n\`\`\`text\n${alertText}\n\`\`\`\n\n` +
-    "按系统指令输出处置卡：【原因】【判定】【关键】【现在做】【验收】【升级若】。" +
-    "禁止【不要】；禁止「处理完后再跑」空话。禁止自动重跑或改配置。" +
-    "【现在做】用 [外部]/[Bot] 前缀；可重跑写「点一键重跑」。"
+    "用中文写：结论、根因与证据、处理建议。不要套处置卡模板，不要代执行重跑或改配置。"
   );
 }

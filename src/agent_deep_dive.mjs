@@ -14,9 +14,12 @@ export function needsAgentDeepDive(category) {
   return WEAK_FAILURE_CATEGORIES.has(String(category || "").trim());
 }
 
-function metabaseToolNote(mcpNames) {
-  if (!String(mcpNames || "").includes("metabase")) return "";
-  return "；已挂载 metabase 时还可只读使用 mb_search、mb_execute_card、mb_query（单条 SELECT/WITH，核对行数，不要编造）";
+function toolNote(mcpNames) {
+  const names = String(mcpNames || "ds-offline");
+  const metabase = names.includes("metabase")
+    ? "查数可用 mb_search、mb_execute_card、mb_query（单条 SELECT/WITH）。"
+    : "";
+  return `可用只读工具：${names}。调度日志用 ds_get_log、ds_list_tasks、ds_diagnose。${metabase}查不到就写没查到。`;
 }
 
 /**
@@ -42,28 +45,18 @@ export function buildDiagnoseDeepDivePrompt({
   projectCode = "",
   mcpNames = "ds-offline",
 } = {}) {
-  return `你是飞书运维 Bot 的「诊断深挖」Agent。规则分类已给出初步类别，请在时间盒内用只读 MCP 把成因说清楚。
+  return `你是飞书运维 Bot 的诊断助手。自己读材料，有只读工具就用，写成给值班人看的结论。
+不要输出「类别 / 判定 / 成因」标签，不要套处置模板。
+不要改文件、commit，也不要执行重跑或强制成功。
 
-【白名单工具】仅用：${mcpNames} 下的 ds_status、ds_list_failed、ds_list_tasks、ds_get_log、ds_diagnose、ds_slow、ds_progress、ds_board${metabaseToolNote(mcpNames)}
-禁止：改文件、commit、假装已重跑。写操作只提示用户对宿主说「重跑 #id」。
+${toolNote(mcpNames)}
 
-【已知槽位】
-- projectCode=${projectCode || "?"}
-- processInstanceId=#${processInstanceId || "?"}
-- taskInstanceId=#${taskId || "?"}
-- 规则类别=${category || "未知"}
+实例 #${processInstanceId || "?"}，任务 #${taskId || "?"}，项目 ${projectCode || "?"}
 
-【规则摘要】
+已有材料：
 ${String(summary || "").slice(0, 1200)}
 
-【输出（中文、短；飞书纯文本）】
-- 禁止 Markdown：不要用 **加粗**、### 标题、\`代码\`、|表格|、\`\`\`代码块
-- 用「1. 2. 3.」或「·」分行即可
-1. 结论（一句话）
-2. 机制（为何失败）
-3. 关键证据（日志/任务状态，引用 id）
-4. 下一步（等上游 / 重跑 / 查分区 / 人工改 SQL…）
-若证据仍不足，明确缺什么，不要编造。`;
+用中文短写：结论、根因与证据、处理建议。飞书纯文本，不要 Markdown 表格。`;
 }
 
 export function buildAlertExplorePrompt({
@@ -75,21 +68,20 @@ export function buildAlertExplorePrompt({
   projectCode = "",
   mcpNames = "ds-offline",
 } = {}) {
-  return `你是飞书运维 Bot 的「未知告警探索」Agent。规则无法给出可靠类别（当前=${category}），请用只读 MCP 自行取证并给出可执行结论。
+  return `你是飞书运维 Bot 的告警探查助手。自己读告警和日志，有只读工具就用来核对，写成结论。
+不要输出「类别 / 判定 / 成因」标签。不要执行重跑、强制成功或改仓库。
 
-【白名单】${mcpNames}：ds_status、ds_list_failed、ds_list_tasks、ds_get_log、ds_diagnose、ds_progress、ds_board${metabaseToolNote(mcpNames)}
-禁止写操作与改仓库。
+${toolNote(mcpNames)}
 
-【槽位】project=${projectCode || "?"} 实例=#${processInstanceId || "?"} 任务=#${taskId || "?"}
+项目 ${projectCode || "?"}，实例 #${processInstanceId || "?"}，任务 #${taskId || "?"}
 
-【告警原文】
+告警原文：
 ${String(alertText || "").slice(0, 2500)}
 
-【已有取证】
+已有材料：
 ${String(evidenceBlock || "（无）").slice(0, 2000)}
 
-【输出】结论 → 机制 → 证据 → 下一步（短）。不要只说「请用 /diagnose」。
-飞书纯文本：禁止 **、###、\`\`\`、Markdown 表格。`;
+用中文短写：结论、根因与证据、处理建议。飞书纯文本，不要 Markdown 表格。`;
 }
 
 export function buildSlowInterpretPrompt({
@@ -106,10 +98,9 @@ export function buildSlowInterpretPrompt({
         `${i + 1}. ${r.secLabel || r.sec || "?"}s · ${r.label || "?"} ← job #${r.jobId || "?"} · ${String(r.country || "").toUpperCase()}`,
     )
     .join("\n");
-  return `你是飞书运维 Bot 的「慢 SQL 解读」Agent。宿主已给出 Beeline SQL 排行（单位=语句秒数，不是 job 墙钟）。
-
-【白名单】${mcpNames}：尤其 ds_get_log、ds_slow、ds_list_tasks${metabaseToolNote(mcpNames)}
-禁止再刷一整张 Top 排行敷衍；需要时按 jobId 拉日志看 No rows selected 段落。
+  return `你是飞书运维 Bot 的慢 SQL 解读助手。下面是 Beeline 语句秒数排行，不是 job 墙钟。
+${toolNote(mcpNames)}
+不要再刷一整张 Top 排行。需要时按 jobId 拉日志，看 No rows selected 那一段。不要执行重跑。
 
 【项目】${projectCode || "?"}
 【排行摘要】

@@ -59,7 +59,11 @@ test("prompt builders include whitelist + ids", () => {
     }),
     /ds_diagnose/,
   );
-  assert.match(buildAlertExplorePrompt({ category: "证据不足" }), /未知告警探索/);
+  assert.match(buildAlertExplorePrompt({ category: "证据不足" }), /结论/);
+  assert.doesNotMatch(
+    buildDiagnoseDeepDivePrompt({ processInstanceId: 1, taskId: 2 }),
+    /规则类别/,
+  );
   assert.match(
     buildSlowInterpretPrompt({
       slowSqlRows: [{ jobId: 3, sec: 900, label: "t" }],

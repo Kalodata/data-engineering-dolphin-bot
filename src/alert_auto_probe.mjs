@@ -26,7 +26,6 @@ export function needsAutoProbe(classification, logText = "") {
   const cat = String(classification?.category || "");
   if (cat === "分支跳过") return false;
   if (cat === "证据不足") return true;
-  // 质量类：人不应自己去查指标 — Agent/Bot 先查，结果写进「现在做」
   if (cat === "数据质量" || classification?.quality) return true;
   if (classification?.livy) return false;
   // HTTP 403 等已定责：外部修鉴权，不必再 Agent
@@ -36,69 +35,9 @@ export function needsAutoProbe(classification, logText = "") {
 }
 
 /**
- * Merge Agent output into classification.fixes — keep classic card layout.
- * Prefer 【已查】/【建议】/【现在做】 blocks; never dump whole agent essay as the card.
+ * Agent prose is the card body elsewhere. It must not rewrite fixes or buttons.
  */
-export function applyAgentFindingsToClassification(classification, agentText) {
-  if (!classification || !agentText) return classification;
-  const text = String(agentText).trim();
-  if (!text) return classification;
-
-  const section = (name) => {
-    const m = text.match(
-      new RegExp(`【${name}】\\s*([\\s\\S]*?)(?=\\n【|$)`),
-    );
-    return m ? m[1].trim() : "";
-  };
-
-  const checked =
-    section("已查") ||
-    (text.match(/\[已查\]\s*([^\n]+)/) || [])[1] ||
-    "";
-  const suggest = section("建议");
-  const doBlock = section("现在做");
-
-  const newFixes = [];
-  const probeLines = [];
-  if (checked) {
-    const line = checked.split(/\n/).map((l) => l.trim()).filter(Boolean)[0];
-    if (line) {
-      newFixes.push(line.startsWith("[已查]") ? line.slice(0, 180) : `[已查] ${line.slice(0, 160)}`);
-      probeLines.push(line.startsWith("已查") ? line : `已查：${line.slice(0, 140)}`);
-    }
-  }
-  if (suggest) {
-    const s = suggest.split(/\n/).map((l) => l.trim()).filter(Boolean)[0];
-    if (s) {
-      newFixes.push(
-        s.startsWith("[外部]") ? s.slice(0, 160) : `[外部] ${s.slice(0, 150)}`,
-      );
-    }
-  }
-  if (doBlock) {
-    const steps = doBlock.match(/^\s*\d+[.)、]\s*(.+)$/gm) || [];
-    for (const raw of steps) {
-      const body = raw.replace(/^\s*\d+[.)、]\s*/, "").trim();
-      if (!body) continue;
-      if (newFixes.some((f) => f.includes(body.slice(0, 36)))) continue;
-      if (/^\[已查\]/.test(body) && newFixes.some((f) => /^\[已查\]/.test(f))) continue;
-      newFixes.push(body.slice(0, 160));
-    }
-  }
-
-  const orig = classification.fixes || [];
-  const rerun = orig.find((f) => /一键重跑|重跑|YES/i.test(f));
-  if (rerun && !newFixes.some((f) => /一键重跑|重跑|YES/i.test(f))) {
-    newFixes.push(
-      /^\[Bot\]/.test(rerun) ? rerun : `[Bot] ${rerun.replace(/^恢复[：:]\s*/, "")}`,
-    );
-  }
-
-  if (newFixes.length) {
-    classification.fixes = newFixes.slice(0, 4);
-    classification.probeSource = "agent";
-    classification.probeLines = probeLines.slice(0, 2);
-  }
+export function applyAgentFindingsToClassification(classification) {
   return classification;
 }
 
@@ -259,38 +198,26 @@ export function buildAutoProbeAgentPrompt({
   const dqcLike = isQuality || /matched:\s*false|QUALITY TASK/i.test(logClip);
 
   return [
-    "你是数仓 On-call 处置 Agent。目标：自己先把排查跑完，把结果写回卡片，不要把查数甩给值班人。",
-    "",
-    "硬性规则：",
-    "1. 禁止「请你自己去查表/看日志/去 UI」。能查的必须用只读 MCP 查完再输出：调度用 ds_*，查数用 mb_query / mb_execute_card。",
-    "2. 写操作禁止执行（禁止代重跑/改阈值/改数）；只给 [外部]/[Bot] 建议。",
-    "3. 禁止输出【不要】章节；禁止「处理完后再跑」空话。",
-    "4. 卡片正文由另一条告警探查 Agent 单独写；此处只补弱证据时的【已查】/【现在做】。",
+    "你是数仓告警值班。自己读日志，有只读工具就用来核对，写成结论。",
+    "不要套分类标签或处置步骤模板，也不要执行重跑或强制成功。",
+    "查不到的数就写没查到，不要编造行数。",
     "",
     npeLike
-      ? "本单含 NPE/堆栈：对照 SQL 分支（豁免国 country、executor 实际查询国、空结果 .get/.first）定根因，勿按关键词猜。"
+      ? "日志里有 NPE。对照实例参数、实际查询的国家和空结果，自己判断原因。"
       : "",
     dqcLike
       ? [
-          "数据质量/DQC：核对豁免国家（如 vn）与校验 SQL 实际过滤国是否一致；JDBC 已成功时优先强制成功 QUALITY 叶子，勿盲重跑整条 SQL。",
           q.table
-            ? `质量表 ${q.table} 期望 ${q.expected || "?"} 实际 ${q.actual || "?"}`
-            : "",
-        ]
-          .filter(Boolean)
-          .join("\n")
+            ? `质量门禁相关表 ${q.table}，日志期望 ${q.expected || "?"}，实际 ${q.actual || "?"}。自己核对豁免国家和查询条件是否一致。`
+            : "这是质量门禁失败。自己核对豁免国家和查询条件是否一致。",
+        ].join("\n")
       : isQuality
-        ? [
-            "本单是数据质量门禁。你必须：",
-            `- 用 mb_query 只读查表 ${q.table || "(从日志解析)"} 失败日分区相关指标（带 country + partition_day）`,
-            `- 对照期望 ${q.expected || "?"} 实际 ${q.actual || "?"}，判断：数据错 / 边界波动 / 阈值过紧`,
-          ].join("\n")
-        : "必须先用只读 MCP：ds_get_log / ds_list_tasks / ds_diagnose，核对行数用 mb_query 或 mb_execute_card。",
+        ? `质量表 ${q.table || "(从日志解析)"}。若要查数，用只读 SQL，带上 country 和 partition_day。期望 ${q.expected || "?"}，实际 ${q.actual || "?"}。`
+        : "调度日志用只读工具看。要核行数时用只读 SQL。",
     "",
     "## 已知上下文",
     `taskId=${task?.id} name=${task?.name || "?"} type=${task?.taskType || "?"}`,
     `processInstanceId=${instId} wf=${inst?.name || "?"} state=${inst?.state || "?"}`,
-    `初判类别=${cat || "?"} cause=${classification?.cause || "?"}`,
     `sqlFile=${classification?.sqlFile || "(none)"}`,
     q.table ? `quality.table=${q.table} expected=${q.expected} actual=${q.actual} field=${q.field || ""}` : "",
     deepenNotes?.length ? `deepen: ${deepenNotes.join("; ")}` : "",
@@ -356,39 +283,8 @@ export async function autoProbeAlert(ds, ctx = {}) {
     });
     try {
       agentText = await runProbeAgent(prompt, { timeoutMs });
-      if (agentText && String(agentText).trim()) {
-        applyAgentFindingsToClassification(classification, agentText);
-        // Fallback: agent returned prose without 【已查】— keep first actionable line
-        if (!classification.probeSource && /已查|建议|修数|调阈值/.test(agentText)) {
-          const first = String(agentText)
-            .split(/\n/)
-            .map((l) => l.trim())
-            .find((l) => l && !/^#/.test(l));
-          if (first) {
-            classification.fixes = [
-              `[已查] ${first.slice(0, 140)}`,
-              ...(classification.fixes || []).slice(0, 2),
-            ].slice(0, 4);
-            classification.probeSource = "agent";
-          }
-        }
-      }
     } catch (error) {
       deep.notes.push(`auto-probe agent failed: ${error.message}`);
-      if (classification.category === "证据不足") {
-        classification.verdict = "自动探查未完成，按元数据兜底";
-        classification.fixes = [
-          task?.processInstanceId
-            ? `发 /diagnose ${task.processInstanceId}（Bot 会再拉日志+任务列表定责）`
-            : "发 /diagnose <实例id>",
-          task?.id
-            ? `或点「看日志」后把末尾 Exception 贴回（Bot 会重出处置卡）`
-            : "打开任务日志末尾贴 Exception",
-        ];
-        classification.escalate = "diagnose 后仍无 Exception → 升级并贴实例任务列表";
-      } else if (classification.category === "数据质量") {
-        deep.notes.push("quality agent failed — keep playbook 查表 steps");
-      }
     }
   }
 

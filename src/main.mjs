@@ -1784,10 +1784,8 @@ async function handleDiagnose(config, processInstanceId, message, projectCodeOve
 
   return {
     card: diagnoseCard({
-      category: classification.category,
-      verdict: classification.verdict,
-      mechanism: classification.mechanism || classification.where,
       processInstanceId: instId,
+      narrative: deepDiveText,
       instName: inst?.name,
       instState: inst?.state,
       taskId: task.id,

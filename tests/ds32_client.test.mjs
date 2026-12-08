@@ -154,9 +154,10 @@ test("formatPracticalDiagnosis has three sections", () => {
       vars: [],
     },
   });
-  assert.match(text, /问题出在哪/);
-  assert.match(text, /现在怎么做/);
-  assert.match(text, /重跑 1/);
+  assert.match(text, /【诊断】/);
+  assert.match(text, /任务：#2/);
+  assert.doesNotMatch(text, /类别：/);
+  assert.doesNotMatch(text, /现在怎么做/);
 });
 
 test("buildActionPlaybook gives concrete rerun for MetadataFetchFailed", () => {
