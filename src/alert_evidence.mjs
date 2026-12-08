@@ -191,6 +191,6 @@ export function buildEvidenceAwareAlertPrompt(system, alertText, evidenceBlock) 
     `${system}\n\n---\n\n` +
     evidenceSection +
     `## 本条告警原文\n\n\`\`\`text\n${alertText}\n\`\`\`\n\n` +
-    "用中文写：结论、根因与证据、处理建议。不要套处置卡模板，不要代执行重跑或改配置。"
+    "只写三段，每段一两句：结论、原因、处理建议。不要套处置卡模板，不要代执行重跑或改配置。"
   );
 }

@@ -5,7 +5,7 @@
 
 import { redactSecrets } from "./redact_secrets.mjs";
 
-const MAX_BODY = 1800;
+const MAX_BODY = 900;
 
 function clipLog(logText = "") {
   const lines = redactSecrets(String(logText || ""))
@@ -44,21 +44,14 @@ export function buildAlertInvestigationPrompt({
     .slice(0, 6)
     .join("\n");
   return [
-    "你是数仓告警值班。下面是一次 DolphinScheduler 任务失败。请自己读日志（有只读查数或调度工具就用，没有就只根据给出的材料），写成给值班人看的结论。",
-    "若挂了 Metabase 只读工具（mb_search / mb_execute_card / mb_query），用它核对表和行数。mb_query 只跑单条 SELECT/WITH。没有这些工具或查询失败就写未核对，不要编造行数。",
-    "不要输出「类别 / 判定 / 成因 / 原因」这种分类标签，也不要复述一套规则处置模板。",
-    "不要执行重跑、强制成功或改代码。你可以建议这么做，但操作不由你执行。",
-    "查不到的数就写没查到，不要编造行数或分区。",
-    "",
-    "用中文，按这个结构写，可以短，但要是你自己的判断：",
-    "结论：任务是否真失败，严重不严重，业务有没有漏数或只是误报。",
-    "根因与证据：",
-    "1. 实例参数和任务实际跑了什么",
-    "2. 日志里的直接故障（含异常类型和关键栈，不要只写关键字）",
-    "3. 你核对过的表/分区/豁免，或明确写未核对",
-    "处理建议：",
-    "1. 这次怎么处置（补数、强制成功、重跑，或先别动）",
-    "2. 要改代码或规则时写清改哪里",
+    "你在飞书里写工作流告警正文。值班的人要能看完。",
+    "若挂了 Metabase 只读工具（mb_search / mb_execute_card / mb_query），只在它改变「有没有漏数」时查一次。mb_query 只跑单条 SELECT/WITH。查不到就写没查到，不要编造行数。",
+    "只写三段，每段一两句，不要再展开：",
+    "结论：是不是真漏数、严不严重、相关实例现在是不是已经 SUCCESS。",
+    "原因：直接机制。日志里有期望值和实际值就写上。不要写重试时间线，不要贴栈。",
+    "处理建议：要不要补数或重跑。要重跑就写「重跑 <实例id>」并说明范围；要放行就写「强制成功 任务 #<id>」。规则要改时写清改哪条。你不能替他点确认。",
+    "不要用「类别 / 判定 / 成因」这种分类标签。不要罗列多天行数。卡片抬头已有任务号、脚本、时间，不要再报一遍。",
+    "不要执行重跑、强制成功或改代码。",
     "",
     `任务 #${task?.id || "?"} ${task?.name || ""} ${task?.taskType || ""}`,
     `实例 #${inst?.id || task?.processInstanceId || "?"} ${inst?.name || ""} state=${inst?.state || "?"}`,
@@ -79,8 +72,12 @@ export function normalizeInvestigationText(raw = "") {
   if (!text) return "";
   const fenced = text.match(/^```(?:markdown|md|text)?\s*([\s\S]*?)```$/i);
   if (fenced) text = fenced[1].trim();
-  text = text.replace(/\n{3,}/g, "\n\n").trim();
-  if (text.length > MAX_BODY) text = `${text.slice(0, MAX_BODY - 1)}…`;
+  text = text.replace(/^#{1,6}\s+/gm, "").replace(/\n{3,}/g, "\n\n").trim();
+  if (text.length > MAX_BODY) {
+    const cut = text.slice(0, MAX_BODY);
+    const nl = cut.lastIndexOf("\n");
+    text = `${(nl > 80 ? cut.slice(0, nl) : cut).trim()}…`;
+  }
   return text;
 }
 

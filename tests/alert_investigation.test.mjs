@@ -16,9 +16,12 @@ test("investigation prompt asks for a write-up, not a category label", () => {
     varsMap: { country_code: "vn", data_date: "2026-12-07", password: "secret" },
     logText: "exempted: true\nNullPointerException\n\tat TestCaseSuiteRunner.java:241",
   });
-  assert.match(prompt, /结论/);
-  assert.match(prompt, /根因与证据/);
-  assert.match(prompt, /处理建议/);
+  assert.match(prompt, /结论：/);
+  assert.match(prompt, /原因：/);
+  assert.match(prompt, /处理建议：/);
+  assert.match(prompt, /重跑 <实例id>/);
+  assert.doesNotMatch(prompt, /只写三行/);
+  assert.doesNotMatch(prompt, /\*\*结论\*\*/);
   assert.match(prompt, /mb_query/);
   assert.match(prompt, /NullPointerException/);
   assert.match(prompt, /country_code=vn/);
@@ -40,6 +43,13 @@ test("AI timeout still returns a body", async () => {
 
   const none = await investigateAlert({ logText: "" });
   assert.match(none.text, /没有拉到任务日志/);
+});
+
+test("long write-up is cut on a line, not left as an essay", () => {
+  const long = `开头。\n\n${"执行器被排光。".repeat(200)}`;
+  const text = normalizeInvestigationText(long);
+  assert.ok(text.length <= 901);
+  assert.match(text, /…$/);
 });
 
 test("model prose is the card body; rerun button stays on the rule", () => {
