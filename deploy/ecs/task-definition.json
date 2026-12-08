@@ -51,6 +51,10 @@
         {
           "name": "FEISHU_VERIFICATION_TOKEN",
           "valueFrom": "arn:aws:secretsmanager:ap-southeast-1:136376784788:secret:dolphin-bot/feishu-verification-token-3nfRbu"
+        },
+        {
+          "name": "METABASE_API_KEY",
+          "valueFrom": "arn:aws:secretsmanager:ap-southeast-1:136376784788:secret:dolphin-bot/metabase-api-key-K4He24"
         }
       ],
       "healthCheck": {
