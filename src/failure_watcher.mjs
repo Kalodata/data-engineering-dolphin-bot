@@ -17,6 +17,7 @@ import { enrichFailureContext } from "./deep_enrich.mjs";
 import { analyzeSqlAgainstFailure } from "./sql_repo_analysis.mjs";
 import { buildAlertCardFromReportFields } from "./feishu_cards.mjs";
 import { needsAutoProbe, autoProbeAlert } from "./alert_auto_probe.mjs";
+import { investigateAlert } from "./alert_investigation.mjs";
 
 /** Auction-live failures go to this dedicated chat instead of the general notify list. */
 export const AUCTION_LIVE_ALERT_CHAT_ID = "oc_0608a5f17e3677f24e6f3409503c03b1";
@@ -176,27 +177,10 @@ export function formatAlertReport({
   projectCode,
   apiUrl,
   repoAnalysis,
-  dsReadonly = false,
+  narrative = "",
 }) {
   const lines = [];
   lines.push("【工作流告警】");
-  const cause =
-    classification?.cause ||
-    highlight?.cause ||
-    classification?.where ||
-    "任务失败（原因未解析到）";
-  lines.push(`原因：${cause}`);
-  if (classification?.verdict) {
-    const v = String(classification.verdict).replace(/^判定[：:]\s*/, "").trim();
-    lines.push(`判定：${v}`);
-  }
-  lines.push(`类别：${classification?.category || "?"}`);
-
-  const mechanism = classification?.mechanism || classification?.where;
-  if (mechanism && !sameAlertText(mechanism, cause)) {
-    lines.push(`成因：${clipAlert(mechanism, 200)}`);
-  }
-
   const instId = inst?.id ?? task.processInstanceId;
   const uiUrl = buildProcessInstanceUiUrl({
     apiUrl,
@@ -214,39 +198,11 @@ export function formatAlertReport({
   const when = task.endTime || task.startTime;
   if (when) lines.push(`时间：${when}`);
 
-  const rawEvidence =
-    classification?.evidence?.[0] ||
-    highlight?.evidence?.[0] ||
-    (highlight?.purged ? highlight.summary : null);
-  const err = rawEvidence ? String(rawEvidence).trim() : "";
-  if (err && !sameAlertText(err, cause)) {
-    lines.push(`报错：${clipAlert(err, 120)}`);
-  }
-
-  const repoFacing = [
-    ...(classification?.probeLines || []),
-    ...alertFacingRepoLines(repoAnalysis),
-  ]
-    .map((l) => String(l || "").trim())
-    .filter(Boolean)
-    .slice(0, 3);
-  if (repoFacing.length) {
-    lines.push("验数：");
-    for (const l of repoFacing) lines.push(`· ${clipAlert(l, 140)}`);
-  }
-
-  const fixes = (classification?.fixes || [])
-    .map((f) => String(f).trim())
-    .filter((f) => f && !/^处理完后/.test(f))
-    .slice(0, 4);
-  lines.push("现在做：");
-  if (fixes.length) {
-    fixes.forEach((f, i) => lines.push(`${i + 1}. ${clipAlert(f, 160)}`));
-  } else if (!dsReadonly && instId && classification?.allowRerun !== false) {
-    lines.push(`1. [Bot] 点「一键重跑」→ 确认`);
-  } else {
-    lines.push("1. [Bot] 点「诊断」补证后再处置");
-  }
+  const story =
+    String(narrative || "").trim() ||
+    (highlight?.purged ? String(highlight.summary || "").trim() : "") ||
+    (classification?.evidence?.[0] ? String(classification.evidence[0]).trim() : "");
+  if (story) lines.push("", story);
 
   return lines.join("\n");
 }
@@ -254,6 +210,30 @@ export function formatAlertReport({
 /** Interactive Feishu card for the same alert (Nova-style). */
 export function formatAlertCard(fields = {}) {
   return buildAlertCardFromReportFields(fields);
+}
+
+/** Card body is the model write-up. Failure here must not drop the alert. */
+async function attachInvestigation(fields, options = {}, logText = "") {
+  let investigated;
+  try {
+    investigated = await investigateAlert({
+      runAgent: options.runProbeAgent,
+      timeoutMs: options.probeTimeoutMs || 90_000,
+      task: fields.task,
+      inst: fields.inst,
+      logText,
+      highlight: fields.highlight,
+      sqlFile: fields.repoAnalysis?.relativePath || fields.classification?.sqlFile || "",
+      varsMap: fields.classification?.varsMap,
+      hiveLines: [
+        ...(fields.classification?.probeLines || []),
+        ...alertFacingRepoLines(fields.repoAnalysis),
+      ],
+    });
+  } catch {
+    investigated = { text: "AI 探查未完成，告警已发出。点「看日志」或「诊断」。", source: "fallback" };
+  }
+  return { ...fields, narrative: investigated.text, narrativeSource: investigated.source };
 }
 
 function shortName(name) {
@@ -276,18 +256,6 @@ export function alertFacingRepoLines(repoAnalysis) {
     .filter((l) => !/^Cloud[：:]/i.test(l) && !/^定责[：:]/i.test(l))
     .filter((l) => /验分区|已查|行数|相关 PR|^PR[：:]/i.test(l))
     .slice(0, 3);
-}
-
-function sameAlertText(a, b) {
-  const norm = (x) =>
-    String(x || "")
-      .toLowerCase()
-      .replace(/[^\w\u4e00-\u9fff]+/g, "")
-      .slice(0, 60);
-  const na = norm(a);
-  const nb = norm(b);
-  if (!na || !nb) return false;
-  return na === nb || na.includes(nb) || nb.includes(na);
 }
 
 /**
@@ -610,7 +578,6 @@ export async function collectNewFailureAlerts(ds, options = {}) {
           logText,
           purged: highlight.purged,
           dsReadonly: Boolean(options.dsReadonly),
-          runProbeAgent: options.runProbeAgent || null,
           timeoutMs: options.probeTimeoutMs || 120_000,
         });
         classification = probe.classification;
@@ -726,17 +693,20 @@ export async function collectNewFailureAlerts(ds, options = {}) {
         console.error(`[alert] cloud code analyze failed: ${error.message}`);
       }
     }
-    const reportFields = {
-      task,
-      inst,
-      classification,
-      highlight,
-      projectCode: ds.projectCode,
-      apiUrl: ds.apiUrl,
-      repoAnalysis,
-      dsReadonly: Boolean(options.dsReadonly),
-    };
-    // Classic card always; Agent findings already merged into classification.fixes
+    const reportFields = await attachInvestigation(
+      {
+        task,
+        inst,
+        classification,
+        highlight,
+        projectCode: ds.projectCode,
+        apiUrl: ds.apiUrl,
+        repoAnalysis,
+        dsReadonly: Boolean(options.dsReadonly),
+      },
+      options,
+      logText,
+    );
     const text = formatAlertReport(reportFields);
     const card = formatAlertCard(reportFields);
     alerts.push({
@@ -745,7 +715,7 @@ export async function collectNewFailureAlerts(ds, options = {}) {
       text,
       card,
       category: classification.category,
-      probed: Boolean(agentText) || classification.probeSource === "agent",
+      probed: reportFields.narrativeSource === "ai" || Boolean(agentText),
       auctionLive: isAuctionLiveChainAlert({
         task,
         sqlFile: repoAnalysis?.relativePath || classification.sqlFile || "",
@@ -880,7 +850,6 @@ export async function materializeTaskAlert(ds, event = {}, options = {}) {
         logText,
         purged: highlight.purged,
         dsReadonly: Boolean(options.dsReadonly),
-        runProbeAgent: options.runProbeAgent || null,
         timeoutMs: options.probeTimeoutMs || 120_000,
       });
       classification = probe.classification;
@@ -964,16 +933,20 @@ export async function materializeTaskAlert(ds, event = {}, options = {}) {
     }
   }
 
-  const reportFields = {
-    task,
-    inst,
-    classification,
-    highlight,
-    projectCode: ds.projectCode,
-    apiUrl: ds.apiUrl,
-    repoAnalysis,
-    dsReadonly: Boolean(options.dsReadonly),
-  };
+  const reportFields = await attachInvestigation(
+    {
+      task,
+      inst,
+      classification,
+      highlight,
+      projectCode: ds.projectCode,
+      apiUrl: ds.apiUrl,
+      repoAnalysis,
+      dsReadonly: Boolean(options.dsReadonly),
+    },
+    options,
+    logText,
+  );
   const text = formatAlertReport(reportFields);
   const card = formatAlertCard(reportFields);
   return {
@@ -982,7 +955,7 @@ export async function materializeTaskAlert(ds, event = {}, options = {}) {
     text,
     card,
     category: classification.category,
-    probed: Boolean(agentText) || classification.probeSource === "agent",
+    probed: reportFields.narrativeSource === "ai" || Boolean(agentText),
     auctionLive: isAuctionLiveChainAlert({
       task,
       sqlFile: repoAnalysis?.relativePath || classification.sqlFile || "",

@@ -55,10 +55,13 @@ import {
 import {
   buildAgentPromptOptions,
   modelOption,
+  buildChatMcpServers,
   buildDsOfflineMcpServers,
+  buildMetabaseMcpServers,
   loadCloudReposMap,
   normalizeCloudRepoKey,
 } from "./agent_runtime.mjs";
+import { listDatabases, loadMetabaseEnv, metabaseHost } from "./metabase_client.mjs";
 import {
   shouldCloudCodeAnalyze,
   runCloudCodeAnalysis,
@@ -373,6 +376,8 @@ export function loadConfig(configPath) {
     cloudCodeTimeoutMs: Number(raw.cloud_code_timeout_ms ?? 120_000),
     /** Attach read-only ds-offline MCP to Feishu Chat Agent. Default on. */
     agentMcpDs: raw.agent_mcp_ds !== false,
+    /** Attach read-only Metabase MCP when METABASE_API_KEY is set. Default on. */
+    agentMcpMetabase: raw.agent_mcp_metabase !== false,
   };
   // Merge allowlist.json (committed to git) into allowed_users / notify_user_ids
   const allowlistPath = path.resolve(path.dirname(resolvedConfigPath), "allowlist.json");
@@ -544,6 +549,8 @@ export async function formatMcpArchitectureStatus(config) {
     repoRoot,
     allowWrite: false,
   });
+  const metabaseServers = buildMetabaseMcpServers({ repoRoot });
+  const metabaseEnv = loadMetabaseEnv();
 
   let dsLine = "未配置（缺 DS_API_URL / TOKEN）";
   if (env.apiUrl && env.apiToken) {
@@ -562,17 +569,33 @@ export async function formatMcpArchitectureStatus(config) {
     }
   }
 
+  let metabaseLine = "未挂载（缺 METABASE_API_KEY）";
+  if (config.agentMcpMetabase === false) {
+    metabaseLine = "关（agent_mcp_metabase=false）";
+  } else if (!/^https:\/\//i.test(metabaseEnv.url)) {
+    metabaseLine = "未挂载（METABASE_URL 必须是 https）";
+  } else if (metabaseServers) {
+    try {
+      const dbs = await listDatabases({ timeoutMs: 15_000 });
+      metabaseLine = `开（stdio metabase，只读，${metabaseHost(metabaseEnv.url)}，${dbs.length} 个库）`;
+    } catch (error) {
+      metabaseLine = `已配置但探活失败：${error.message}`;
+    }
+  }
+
   return [
-    "【飞书 Agent ↔ DS】",
+    "【飞书 Agent ↔ DS / Metabase】",
     "",
     `DS 连通：${dsLine}`,
     `项目：${config.dsProjectCode || env.projectCode || "(unset)"}`,
     `只读：${config.dsReadonly ? "是" : "否（可 /rerun，经确认卡）"}`,
     `Chat Agent MCP：${config.agentMcpDs === false ? "关（agent_mcp_ds=false）" : mcpServers ? "开（stdio ds-offline，只读）" : "未挂载（缺凭证或 mcp/ds-server.mjs）"}`,
+    `Metabase：${metabaseLine}`,
     `mcp/ds-server.mjs：${mcpFile ? "有" : "无"}`,
     "",
-    "自然语言 Chat：local Agent + 只读 MCP ds_*",
-    "写操作：宿主确认卡 / YES（Chat MCP 永不挂 ds_rerun）",
+    "自然语言 Chat：local Agent + 只读 MCP ds_* / mb_*",
+    "查数：Metabase mb_query / mb_execute_card（单条 SELECT）；密钥只在环境变量",
+    "写操作：宿主确认卡 / YES（Chat MCP 永不挂 ds_rerun，Metabase 无写入工具）",
     "Cloud 读 pipeline SQL：仅 /diagnose / 告警 cloud_code（与 Chat 分离）",
     "IDE Cursor MCP（~/.cursor/mcp.json）与飞书会话相互独立",
   ].join("\n");
@@ -761,9 +784,16 @@ async function runCommand(config, command, message) {
       `\nds_push: ${config.dsAlertWebhook?.enabled ? `on :${config.dsAlertWebhook.port}${config.dsAlertWebhook.path}` : "off"}` +
       `\ncard_callback: ${config.feishuCardCallback?.enabled ? `on :${config.feishuCardCallback.port}${config.feishuCardCallback.path}` : "off"}` +
       `\nagent_chat: local+mcp` +
-      (config.agentMcpDs === false ? " (mcp off)" : "") +
+      (config.agentMcpDs === false ? " (ds mcp off)" : "") +
+      (config.agentMcpMetabase === false ? " (metabase off)" : "") +
       `\ncloud_code: diagnose=${config.cloudCodeOnDiagnose ? "on" : "off"} alert=${config.cloudCodeOnAlert ? "on" : "off"}` +
-      `\nmcp: 飞书 Chat 挂 ds-offline；详询 /mcp`
+      `\nmcp: 飞书 Chat 挂 ds-offline` +
+      (config.agentMcpMetabase === false
+        ? ""
+        : process.env.METABASE_API_KEY
+          ? " + metabase"
+          : "（metabase 缺 METABASE_API_KEY）") +
+      "；详询 /mcp"
     );
   }
   if (name === "help") {
@@ -2306,6 +2336,13 @@ async function handleChat(config, message, enrich = null) {
     ? Object.keys(runtimeOpts.mcpServers).join(", ")
     : "(none)";
   const repoHint = `本地 bot 工作区可读；调度数据请用 MCP「ds-offline」工具（已挂载：${mcpNames}）`;
+  const metabaseHint = mcpNames.includes("metabase")
+    ? `
+【Metabase — 只读查数】
+- 已挂载 metabase。工具：mb_status、mb_list_databases、mb_list_tables、mb_search、mb_get_card、mb_execute_card、mb_query
+- 核对行数、分区、豁免结果用 mb_query（单条 SELECT/WITH，必须带分区条件）或 mb_execute_card
+- 查不到就写没查到，不要编造行数。没有写入工具`
+    : "";
 
   const prompt = `你是通过飞书接入的 Cursor Agent（体验尽量接近 IDE 里连续对话）。
 用户说法不固定：自行理解意图，用已有只读 MCP 工具组合完成。
@@ -2322,7 +2359,7 @@ async function handleChat(config, message, enrich = null) {
 - 原子工具：ds_status、ds_list_failed、ds_list_tasks、ds_get_log、ds_diagnose、ds_slow、ds_progress、ds_board
 - 自行组合上述工具回答运维只读问题；缺证据就继续查，不要编造
 - 写操作：引导用户发「重跑 <实例id>」或「强制成功 任务 #<id>」（宿主确认卡）；不要假装已提交
-- 当前项目 code=${projectCode}
+- 当前项目 code=${projectCode}${metabaseHint}
 
 【代码上下文】
 - ${repoHint}
@@ -2418,14 +2455,12 @@ function agentRuntimeForChat(config, chatId) {
     config.alertCwd ||
     path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const projectCode = getEffectiveProjectCode(chatId, null, config);
-  const mcpServers =
-    config.agentMcpDs === false
-      ? null
-      : buildDsOfflineMcpServers({
-          projectCode,
-          repoRoot: localCwd,
-          allowWrite: false,
-        });
+  const mcpServers = buildChatMcpServers({
+    projectCode,
+    repoRoot: localCwd,
+    agentMcpDs: config.agentMcpDs !== false,
+    agentMcpMetabase: config.agentMcpMetabase !== false,
+  });
   return {
     runtime: "local",
     localCwd,
@@ -3694,6 +3729,15 @@ async function main() {
     }; Alert chats: ${[...config.alertChatIds].join(", ") || "(none)"}; ` +
       `backend: ${process.env.CURSOR_WEBHOOK_ALERT_URL ? "webhook" : "local-agent"}; ` +
       `alert_mode: ${describeAlertMode(config)}`,
+  );
+  console.error(
+    `mcp: ds=${config.agentMcpDs === false ? "off" : "on"} metabase=${
+      config.agentMcpMetabase === false
+        ? "off"
+        : process.env.METABASE_API_KEY
+          ? "on"
+          : "missing METABASE_API_KEY"
+    }`,
   );
 
   // Resolve / persist webhook token before starting ingress

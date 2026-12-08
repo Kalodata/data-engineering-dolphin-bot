@@ -49,6 +49,7 @@
     "remote": "/app"
   },
   "agent_mcp_ds": true,
+  "agent_mcp_metabase": true,
   "default_cloud_repo_key": "tiktok",
   "cloud_code_on_diagnose": true,
   "cloud_code_on_alert": false,

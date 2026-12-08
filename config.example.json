@@ -48,6 +48,7 @@
     "remote": "/path/to/dolphin-feishu-bot"
   },
   "agent_mcp_ds": true,
+  "agent_mcp_metabase": true,
   "default_cloud_repo_key": "tiktok",
   "cloud_code_on_diagnose": false,
   "cloud_code_on_alert": false,

@@ -41,6 +41,22 @@ Workflow：`.github/workflows/deploy-ecs.yml`
 | `dolphin-bot/cursor-api-key` | `CURSOR_API_KEY` |
 | `dolphin-bot/feishu-verification-token` | `FEISHU_VERIFICATION_TOKEN` |
 | `dolphin-bot/hive-jdbc-url` | `HIVE_JDBC_URL` |
+| `dolphin-bot/metabase-api-key` | `METABASE_API_KEY` |
+
+### Metabase 只读查数
+
+- 地址写在任务环境变量 `METABASE_URL=https://bi.kalowave.com`（不是密钥）。
+- API key 只放 Secrets Manager `dolphin-bot/metabase-api-key`，再把 `METABASE_API_KEY` 加进 task definition 的 `secrets`。key 不进仓库、不进飞书。
+- Group 用只能查看、能跑已有查询的组。bot 只挂只读工具（`mb_query` 限单条 SELECT/WITH）。
+- 缺 key 时 bot 照常启动，日志是 `metabase=missing METABASE_API_KEY`，Chat 和告警不会查 Metabase。
+- 建好 secret 后，task definition 的 `secrets` 要有这一项（ARN 后缀以 Secrets Manager 为准，不要手写猜测）：
+
+```json
+{ "name": "METABASE_API_KEY", "valueFrom": "arn:aws:secretsmanager:ap-southeast-1:136376784788:secret:dolphin-bot/metabase-api-key-…" }
+```
+
+`METABASE_API_KEY=… bash deploy/ecs/bootstrap-infra.sh` 会在 secret 已存在时把这项补进临时 task definition，核对后再覆盖 `deploy/ecs/task-definition.json`。未写入这项就发版，容器里没有 key。
+- ECS 安全组要能访问 `bi.kalowave.com:443`。飞书里发 `/mcp`，Metabase 一行应是「开（…，N 个库）」。
 
 ### Hive 只读查数（告警质量 / 验分区）
 

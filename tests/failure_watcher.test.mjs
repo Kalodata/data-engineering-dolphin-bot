@@ -183,8 +183,9 @@ test("seed then notify only new task ids", async () => {
   assert.equal(second.seeded, false);
   assert.equal(second.alerts.length, 1);
   assert.equal(second.alerts[0].taskId, 101);
-  assert.match(second.alerts[0].text, /原因：/);
-  assert.match(second.alerts[0].text, /现在做：/);
+  assert.match(second.alerts[0].text, /任务：#101/);
+  assert.match(second.alerts[0].text, /没有拉到任务日志|告警已发出/);
+  assert.doesNotMatch(second.alerts[0].text, /类别：/);
   assert.doesNotMatch(second.alerts[0].text, /【不要】/);
 });
 
@@ -362,10 +363,11 @@ test("format alert report is short and actionable", () => {
     },
     highlight: { purged: false, lines: [], evidence: [] },
   });
-  assert.match(text, /原因：/);
-  assert.match(text, /判定：/);
-  assert.match(text, /现在做：/);
-  assert.match(text, /类别：/);
+  assert.match(text, /任务：#9/);
+  assert.match(text, /脚本：a\.sql/);
+  assert.doesNotMatch(text, /类别：/);
+  assert.doesNotMatch(text, /判定：/);
+  assert.doesNotMatch(text, /成因：/);
   assert.doesNotMatch(text, /【不要】/);
   assert.doesNotMatch(text, /处理完后/);
   assert.match(text, /a\.sql/);

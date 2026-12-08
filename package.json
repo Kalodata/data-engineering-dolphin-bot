@@ -13,6 +13,7 @@
     "start:mac": "bash scripts/start-mac.sh",
     "test": "node --test tests/*.test.mjs",
     "mcp:ds": "node mcp/ds-server.mjs",
+    "mcp:metabase": "node mcp/metabase-server.mjs",
     "deploy:ecs": "bash scripts/ecs/deploy.sh"
   },
   "dependencies": {

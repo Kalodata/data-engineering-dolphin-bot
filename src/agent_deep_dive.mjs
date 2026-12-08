@@ -14,6 +14,11 @@ export function needsAgentDeepDive(category) {
   return WEAK_FAILURE_CATEGORIES.has(String(category || "").trim());
 }
 
+function metabaseToolNote(mcpNames) {
+  if (!String(mcpNames || "").includes("metabase")) return "";
+  return "；已挂载 metabase 时还可只读使用 mb_search、mb_execute_card、mb_query（单条 SELECT/WITH，核对行数，不要编造）";
+}
+
 /**
  * Explain/optimize NL that must NOT be treated as list/host commands
  * (except exact「怎么修」which stays diagnose host).
@@ -39,7 +44,7 @@ export function buildDiagnoseDeepDivePrompt({
 } = {}) {
   return `你是飞书运维 Bot 的「诊断深挖」Agent。规则分类已给出初步类别，请在时间盒内用只读 MCP 把成因说清楚。
 
-【白名单工具】仅用：${mcpNames} 下的 ds_status、ds_list_failed、ds_list_tasks、ds_get_log、ds_diagnose、ds_slow、ds_progress、ds_board
+【白名单工具】仅用：${mcpNames} 下的 ds_status、ds_list_failed、ds_list_tasks、ds_get_log、ds_diagnose、ds_slow、ds_progress、ds_board${metabaseToolNote(mcpNames)}
 禁止：改文件、commit、假装已重跑。写操作只提示用户对宿主说「重跑 #id」。
 
 【已知槽位】
@@ -72,7 +77,7 @@ export function buildAlertExplorePrompt({
 } = {}) {
   return `你是飞书运维 Bot 的「未知告警探索」Agent。规则无法给出可靠类别（当前=${category}），请用只读 MCP 自行取证并给出可执行结论。
 
-【白名单】${mcpNames}：ds_status、ds_list_failed、ds_list_tasks、ds_get_log、ds_diagnose、ds_progress、ds_board
+【白名单】${mcpNames}：ds_status、ds_list_failed、ds_list_tasks、ds_get_log、ds_diagnose、ds_progress、ds_board${metabaseToolNote(mcpNames)}
 禁止写操作与改仓库。
 
 【槽位】project=${projectCode || "?"} 实例=#${processInstanceId || "?"} 任务=#${taskId || "?"}
@@ -103,7 +108,7 @@ export function buildSlowInterpretPrompt({
     .join("\n");
   return `你是飞书运维 Bot 的「慢 SQL 解读」Agent。宿主已给出 Beeline SQL 排行（单位=语句秒数，不是 job 墙钟）。
 
-【白名单】${mcpNames}：尤其 ds_get_log、ds_slow、ds_list_tasks
+【白名单】${mcpNames}：尤其 ds_get_log、ds_slow、ds_list_tasks${metabaseToolNote(mcpNames)}
 禁止再刷一整张 Top 排行敷衍；需要时按 jobId 拉日志看 No rows selected 段落。
 
 【项目】${projectCode || "?"}

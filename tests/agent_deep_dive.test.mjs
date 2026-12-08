@@ -66,4 +66,8 @@ test("prompt builders include whitelist + ids", () => {
     }),
     /Beeline/,
   );
+  assert.match(
+    buildDiagnoseDeepDivePrompt({ mcpNames: "ds-offline, metabase" }),
+    /mb_query/,
+  );
 });

@@ -98,11 +98,6 @@ export function applyAgentFindingsToClassification(classification, agentText) {
     classification.fixes = newFixes.slice(0, 4);
     classification.probeSource = "agent";
     classification.probeLines = probeLines.slice(0, 2);
-    if (/不要重跑|禁止重跑|勿重跑/.test(text)) {
-      classification.allowRerun = false;
-    } else if (classification.allowRerun == null) {
-      classification.allowRerun = true;
-    }
   }
   return classification;
 }
@@ -256,43 +251,41 @@ export function buildAutoProbeAgentPrompt({
   deepenNotes = [],
 } = {}) {
   const instId = inst?.id ?? task?.processInstanceId;
-  const logClip = String(logText || "").slice(-12000);
   const cat = String(classification?.category || "");
   const isQuality = cat === "数据质量" || Boolean(classification?.quality);
   const q = classification?.quality || {};
+  const logClip = String(logText || "");
+  const npeLike = /NullPointerException|\bNPE\b/i.test(logClip);
+  const dqcLike = isQuality || /matched:\s*false|QUALITY TASK/i.test(logClip);
 
   return [
-    "你是数仓 On-call 处置 Agent。目标：自己先把「现在做」里的排查跑完，把结果写回卡片，不要把查数甩给值班人。",
+    "你是数仓 On-call 处置 Agent。目标：自己先把排查跑完，把结果写回卡片，不要把查数甩给值班人。",
     "",
     "硬性规则：",
-    "1. 禁止「请你自己去查表/看日志/去 UI」。能查的必须用只读工具查完再输出。",
-    "2. 写操作禁止执行（禁止重跑/改阈值/改数）；只给 [外部]/[Bot] 建议。",
+    "1. 禁止「请你自己去查表/看日志/去 UI」。能查的必须用只读 MCP 查完再输出：调度用 ds_*，查数用 mb_query / mb_execute_card。",
+    "2. 写操作禁止执行（禁止代重跑/改阈值/改数）；只给 [外部]/[Bot] 建议。",
     "3. 禁止输出【不要】章节；禁止「处理完后再跑」空话。",
-    "4. 不要输出完整告警卡长文；只输出下列短块，宿主会并进经典卡的「现在做」。",
+    "4. 卡片正文由另一条告警探查 Agent 单独写；此处只补弱证据时的【已查】/【现在做】。",
     "",
-    isQuality
+    npeLike
+      ? "本单含 NPE/堆栈：对照 SQL 分支（豁免国 country、executor 实际查询国、空结果 .get/.first）定根因，勿按关键词猜。"
+      : "",
+    dqcLike
       ? [
-          "本单是数据质量门禁。你必须：",
-          `- 用 DataGrip/Hive 只读查表 ${q.table || "(从日志解析)"} 失败日分区相关指标（带 country + partition_day）`,
-          `- 对照期望 ${q.expected || "?"} 实际 ${q.actual || "?"}，判断：数据错 / 边界波动 / 阈值过紧`,
-          "然后只输出：",
-          "【已查】一两句：查了什么 + 数字结论（含分区）",
-          "【建议】修数 或 调阈值（写清建议区间/动作），前缀语义给 [外部]",
-          "【现在做】",
-          "1. [已查] …（可与上同）",
-          "2. [外部] …",
-          "3. [Bot] 点「一键重跑」→ 确认（QUALITY 叶子）",
-        ].join("\n")
-      : [
-          "必须先用只读 MCP：ds_get_log / ds_list_tasks / ds_diagnose，必要时 DataGrip。",
-          "只输出：",
-          "【已查】关键证据一行",
-          "【建议】[外部] 先修什么",
-          "【现在做】",
-          "1. [已查] …",
-          "2. [外部] …",
-          "3. [Bot] 点「一键重跑」→ 确认（若可重跑）",
-        ].join("\n"),
+          "数据质量/DQC：核对豁免国家（如 vn）与校验 SQL 实际过滤国是否一致；JDBC 已成功时优先强制成功 QUALITY 叶子，勿盲重跑整条 SQL。",
+          q.table
+            ? `质量表 ${q.table} 期望 ${q.expected || "?"} 实际 ${q.actual || "?"}`
+            : "",
+        ]
+          .filter(Boolean)
+          .join("\n")
+      : isQuality
+        ? [
+            "本单是数据质量门禁。你必须：",
+            `- 用 mb_query 只读查表 ${q.table || "(从日志解析)"} 失败日分区相关指标（带 country + partition_day）`,
+            `- 对照期望 ${q.expected || "?"} 实际 ${q.actual || "?"}，判断：数据错 / 边界波动 / 阈值过紧`,
+          ].join("\n")
+        : "必须先用只读 MCP：ds_get_log / ds_list_tasks / ds_diagnose，核对行数用 mb_query 或 mb_execute_card。",
     "",
     "## 已知上下文",
     `taskId=${task?.id} name=${task?.name || "?"} type=${task?.taskType || "?"}`,
@@ -307,7 +300,7 @@ export function buildAutoProbeAgentPrompt({
     "",
     "### 日志摘录",
     "```text",
-    logClip || "(empty)",
+    String(logText || "").slice(-12000) || "(empty)",
     "```",
   ]
     .filter((l) => l != null && l !== "")
@@ -347,7 +340,6 @@ export async function autoProbeAlert(ds, ctx = {}) {
       !classification.quality &&
       classification.category !== "上游失败" &&
       classification.category !== "分支跳过");
-  // Quality already gets deterministic [已查]; Agent only if still weak or caller forces deepen
   const wantActionAgent =
     stillWeak ||
     ((classification.category === "数据质量" || Boolean(classification.quality)) &&

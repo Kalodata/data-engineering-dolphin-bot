@@ -28,7 +28,8 @@
         { "name": "DS_PROJECT_CODE", "value": "9892432515424" },
         { "name": "DS_READONLY", "value": "false" },
         { "name": "NODE_ENV", "value": "production" },
-        { "name": "HIVE_JDBC_JAR", "value": "/app/lib/hive-jdbc-standalone.jar" }
+        { "name": "HIVE_JDBC_JAR", "value": "/app/lib/hive-jdbc-standalone.jar" },
+        { "name": "METABASE_URL", "value": "https://bi.kalowave.com" }
       ],
       "secrets": [
         {
