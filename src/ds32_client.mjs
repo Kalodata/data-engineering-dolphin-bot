@@ -1719,10 +1719,7 @@ export function formatPracticalDiagnosis({
   classification,
 }) {
   const lines = [];
-  lines.push("【问题出在哪】");
-  lines.push(`- 类别：${classification.category}`);
-  if (classification.verdict) lines.push(`- ${classification.verdict}`);
-  lines.push(`- 成因：${classification.mechanism || classification.where}`);
+  lines.push("【诊断】");
   lines.push(
     `- 实例：#${inst.id} ${inst.name || ""}（${inst.state}） ${inst.startTime || ""} → ${inst.endTime || ""}`,
   );
@@ -1746,11 +1743,7 @@ export function formatPracticalDiagnosis({
   }
 
   lines.push("");
-  lines.push("【现在怎么做】");
-  (classification.fixes || []).forEach((f, i) => lines.push(`${i + 1}. ${f}`));
-  lines.push("");
-  lines.push(`快捷：/rerun ${inst.id}   或   /log ${task.id}`);
-  lines.push(`强制成功：强制成功 任务 #${task.id}   ← ${formatTaskLabel(task, { inst })}`);
+  lines.push(`日志：/log ${task.id}`);
   return lines.join("\n");
 }
 

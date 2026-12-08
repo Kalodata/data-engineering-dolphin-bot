@@ -8,6 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { loadDsEnv } from "./ds32_client.mjs";
+import { loadMetabaseEnv } from "./metabase_client.mjs";
 
 /**
  * Local SDK rejects bare `auto` / missing model on resume+send.
@@ -187,6 +188,68 @@ export function buildDsOfflineMcpServers({
       env: mcpEnv,
     },
   };
+}
+
+/**
+ * Read-only Metabase MCP. Mounts only when METABASE_API_KEY is set and the URL is https.
+ * The key is passed to the child process env and is not written into the repo.
+ * @returns {Record<string, object>|null}
+ */
+export function buildMetabaseMcpServers({ repoRoot = null, env = process.env } = {}) {
+  const { url, apiKey } = loadMetabaseEnv(env);
+  if (!apiKey) return null;
+  if (!/^https:\/\//i.test(url)) return null;
+
+  const root = repoRoot || defaultRepoRoot();
+  const serverJs = path.join(root, "mcp", "metabase-server.mjs");
+  if (!fs.existsSync(serverJs)) return null;
+
+  return {
+    metabase: {
+      type: "stdio",
+      command: process.execPath,
+      args: [serverJs],
+      cwd: root,
+      env: {
+        METABASE_URL: url,
+        METABASE_API_KEY: apiKey,
+      },
+    },
+  };
+}
+
+/** @returns {Record<string, object>|null} */
+export function mergeMcpServers(...parts) {
+  const out = {};
+  for (const part of parts) {
+    if (!part || typeof part !== "object") continue;
+    Object.assign(out, part);
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/**
+ * MCP servers attached to Feishu Chat and alert investigation.
+ * DS and Metabase are independent: a missing key drops only that server.
+ */
+export function buildChatMcpServers({
+  projectCode = "",
+  repoRoot = null,
+  agentMcpDs = true,
+  agentMcpMetabase = true,
+  env = process.env,
+} = {}) {
+  const ds =
+    agentMcpDs === false
+      ? null
+      : buildDsOfflineMcpServers({
+          projectCode,
+          repoRoot,
+          allowWrite: false,
+        });
+  const metabase =
+    agentMcpMetabase === false ? null : buildMetabaseMcpServers({ repoRoot, env });
+  return mergeMcpServers(ds, metabase);
 }
 
 /**

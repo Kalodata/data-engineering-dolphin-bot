@@ -53,36 +53,24 @@ test("probe agent prompt forbids dumping work on human", () => {
     siblingSummary: "FAILURE\t#9\tx",
     classification: { category: "证据不足", cause: "weak" },
   });
-  assert.match(p, /禁止输出/);
-  assert.match(p, /ds_get_log/);
-  assert.match(p, /【现在做】|【已查】/);
-  assert.match(p, /禁止输出【不要】|禁止.*【不要】/);
-  assert.match(p, /处理完后再跑|甩给值班人/);
+  assert.match(p, /不要套分类标签/);
+  assert.match(p, /ds_get_log|只读工具/);
+  assert.doesNotMatch(p, /【现在做】|【已查】|初判类别/);
 });
 
-test("applyAgentFindingsToClassification merges into 现在做", async () => {
+test("applyAgentFindingsToClassification does not rewrite fixes", async () => {
   const { applyAgentFindingsToClassification } = await import(
     "../src/alert_auto_probe.mjs"
   );
   const c = {
     category: "数据质量",
-    fixes: ["查表指标", "调阈值", "点「一键重跑」→ 确认"],
+    fixes: ["查表指标"],
     allowRerun: true,
   };
-  applyAgentFindingsToClassification(
-    c,
-    [
-      "【已查】dwd_product_detail_api day=2026-10-22 指标=-40.10，近7日多落在-39~-40，贴下沿",
-      "【建议】波动合理 → 与业务确认后下调期望下限",
-      "【现在做】",
-      "1. [已查] 指标贴下沿",
-      "2. [外部] 调阈值或核对回刷",
-      "3. [Bot] 点「一键重跑」→ 确认",
-    ].join("\n"),
-  );
-  assert.equal(c.probeSource, "agent");
-  assert.ok(c.fixes[0].includes("[已查]"));
-  assert.ok(c.fixes.some((f) => /一键重跑/.test(f)));
+  applyAgentFindingsToClassification(c, "【已查】贴下沿\n【现在做】\n1. 点一键重跑");
+  assert.deepEqual(c.fixes, ["查表指标"]);
+  assert.equal(c.allowRerun, true);
+  assert.equal(c.probeSource, undefined);
 });
 
 test("needsAutoProbe true for 数据质量", async () => {

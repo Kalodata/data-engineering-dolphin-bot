@@ -36,6 +36,7 @@ put_secret "dolphin-bot/lark-app-secret" "${LARK_APP_SECRET:-${FEISHU_APP_SECRET
 put_secret "dolphin-bot/ds-api-token" "${DS_API_TOKEN:-}"
 put_secret "dolphin-bot/cursor-api-key" "${CURSOR_API_KEY:-}"
 put_secret "dolphin-bot/feishu-verification-token" "${FEISHU_VERIFICATION_TOKEN:-}"
+put_secret "dolphin-bot/metabase-api-key" "${METABASE_API_KEY:-}"
 
 export REGION
 TD="$ROOT/deploy/ecs/task-definition.json"
@@ -58,14 +59,25 @@ mapping = {
     "DS_API_TOKEN": "dolphin-bot/ds-api-token",
     "CURSOR_API_KEY": "dolphin-bot/cursor-api-key",
     "FEISHU_VERIFICATION_TOKEN": "dolphin-bot/feishu-verification-token",
+    "METABASE_API_KEY": "dolphin-bot/metabase-api-key",
 }
-for s in j["containerDefinitions"][0].get("secrets") or []:
-    key = s["name"]
+secrets = j["containerDefinitions"][0].setdefault("secrets", [])
+names = {s.get("name") for s in secrets}
+for s in secrets:
+    key = s.get("name")
     if key in mapping:
         try:
             s["valueFrom"] = arn(mapping[key])
         except Exception as e:
             print("warn: secret missing", mapping[key], e)
+for key, secret_name in mapping.items():
+    if key in names:
+        continue
+    try:
+        secrets.append({"name": key, "valueFrom": arn(secret_name)})
+        print("added secret", key)
+    except Exception as e:
+        print("warn: secret missing", secret_name, e)
 json.dump(j, open(tmp, "w"), indent=2)
 print("patched secrets into", tmp)
 print("review then: cp", tmp, path)

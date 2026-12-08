@@ -5,7 +5,9 @@ import { fileURLToPath } from "node:url";
 
 import {
   buildAgentPromptOptions,
+  buildChatMcpServers,
   buildDsOfflineMcpServers,
+  buildMetabaseMcpServers,
   cloudRepoKeyFromProjectCode,
   loadCloudReposMap,
   normalizeCloudRepoKey,
@@ -133,6 +135,53 @@ test("buildDsOfflineMcpServers returns stdio when DS env + server exist", () => 
       allowWrite: true,
     });
     assert.equal(writable["ds-offline"].env.DS_MCP_ALLOW_WRITE, "1");
+  } finally {
+    if (prevUrl == null) delete process.env.DS_API_URL;
+    else process.env.DS_API_URL = prevUrl;
+    if (prevToken == null) delete process.env.DS_API_TOKEN;
+    else process.env.DS_API_TOKEN = prevToken;
+  }
+});
+
+test("buildMetabaseMcpServers stays off without a key or https url", () => {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  assert.equal(buildMetabaseMcpServers({ repoRoot, env: {} }), null);
+  assert.equal(
+    buildMetabaseMcpServers({
+      repoRoot,
+      env: { METABASE_API_KEY: "mb_test_key_not_real", METABASE_URL: "http://bi.example" },
+    }),
+    null,
+  );
+});
+
+test("buildChatMcpServers mounts read-only metabase beside ds", () => {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const prevUrl = process.env.DS_API_URL;
+  const prevToken = process.env.DS_API_TOKEN;
+  process.env.DS_API_URL = "https://ds.example/dolphinscheduler";
+  process.env.DS_API_TOKEN = "ds-tok";
+  try {
+    const servers = buildChatMcpServers({
+      projectCode: "123",
+      repoRoot,
+      env: {
+        METABASE_URL: "https://bi.kalowave.com",
+        METABASE_API_KEY: "mb_test_key_not_real",
+      },
+    });
+    assert.equal(servers["ds-offline"].env.DS_MCP_ALLOW_WRITE, undefined);
+    assert.equal(servers.metabase.type, "stdio");
+    assert.equal(servers.metabase.env.METABASE_URL, "https://bi.kalowave.com");
+    assert.equal(servers.metabase.env.METABASE_API_KEY, "mb_test_key_not_real");
+    assert.equal(servers.metabase.env.DS_API_TOKEN, undefined);
+
+    const off = buildChatMcpServers({
+      repoRoot,
+      agentMcpMetabase: false,
+      env: { METABASE_API_KEY: "mb_test_key_not_real" },
+    });
+    assert.equal(off.metabase, undefined);
   } finally {
     if (prevUrl == null) delete process.env.DS_API_URL;
     else process.env.DS_API_URL = prevUrl;

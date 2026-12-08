@@ -95,7 +95,7 @@ export function welcomeCard({ dsReadonly = true } = {}) {
       md(
         "我可以帮你处理 DolphinScheduler 运维：\n" +
           "🔍 **查失败** — 最近 FAILURE 实例\n" +
-          "🩺 **诊断** — 日志摘录 + 成因 + 处置步骤\n" +
+          "🩺 **诊断** — 拉日志，由模型写出结论\n" +
           "🌍 **各国/单国进度** — 天级开跑到哪了\n" +
           "🐢 **慢任务** — stage / job 耗时\n" +
           "🔁 **重跑 / 强制成功 / 停止 / 暂停 / 恢复** — 需二次确认（不改工作流定义）\n" +
@@ -142,20 +142,18 @@ export function alertCard({
   projectCode = "",
   allowAutoFix = false,
   sqlFile = "",
+  narrative = "",
 } = {}) {
   const sev = String(severity || "P2").toUpperCase();
   const template = sev === "P1" ? "red" : sev === "P3" ? "green" : "orange";
+  void cause;
+  void verdict;
+  void category;
+  void mechanism;
+  void repoLines;
+  void fixes;
 
   const lines = [];
-  if (cause) lines.push(`**原因：** ${clip(cause, 180)}`);
-  if (verdict) {
-    const v = String(verdict).replace(/^判定[：:]\s*/, "").trim();
-    lines.push(`**判定：** ${clip(v, 120)}`);
-  }
-  if (category) lines.push(`**类别：** ${category}`);
-  if (mechanism && !sameText(mechanism, cause)) {
-    lines.push(`**成因：** ${clip(mechanism, 220)}`);
-  }
   if (uiUrl) lines.push(uiLinkMd(uiUrl));
   else if (processInstanceId) lines.push(uiLinkMd("", processInstanceId));
   if (taskId) {
@@ -165,41 +163,13 @@ export function alertCard({
   }
   if (scriptLabel) lines.push(`**脚本：** ${scriptLabel}`);
   if (when) lines.push(`**时间：** ${when}`);
-  if (evidence) lines.push(`**报错：** ${clip(evidence, 140)}`);
 
-  const body = [md(lines.join("\n"))];
-  if (repoLines?.length) {
-    const facing = repoLines
-      .map((l) => String(l || "").trim())
-      .filter(Boolean)
-      .filter((l) => !/^Cloud[：:]/i.test(l) && !/^定责[：:]/i.test(l))
-      .filter((l) => /验分区|相关 PR|^PR[：:]|已查/i.test(l))
-      .slice(0, 3);
-    if (facing.length) {
-      body.push(
-        md(
-          "**验数：**\n" +
-            facing.map((l) => `· ${clip(l, 140)}`).join("\n"),
-        ),
-      );
-    }
-  }
-  const doLines = (fixes || [])
-    .map((f) => String(f || "").trim())
-    .filter((f) => f && !/^处理完后/.test(f))
-    .slice(0, 4);
-  if (doLines.length) {
-    body.push(
-      md(
-        "**现在做：**\n" +
-          doLines.map((f, i) => `${i + 1}. ${clip(f, 160)}`).join("\n"),
-      ),
-    );
-  }
+  const body = [];
+  if (lines.length) body.push(md(lines.join("\n")));
+  const story = String(narrative || evidence || "").trim();
+  if (story) body.push(md(clip(story, 1800)));
 
-  const forbidRerun =
-    allowRerun === false ||
-    doLines.some((f) => /不要重跑|禁止重跑|勿重跑/i.test(f));
+  const forbidRerun = allowRerun === false;
   const actions = [];
   // 竞拍链 SQL 类失败：一键修复（Cloud Agent 自动定位+提 PR）
   if (allowAutoFix && sqlFile && processInstanceId) {
@@ -291,11 +261,13 @@ export function diagnoseCard({
   uiUrl = "",
   dsReadonly = true,
   projectCode = "",
+  narrative = "",
 } = {}) {
+  void category;
+  void verdict;
+  void mechanism;
+  void fixes;
   const lines = [
-    `**类别：** ${category || "?"}`,
-    verdict ? String(verdict) : null,
-    `**成因：** ${clip(mechanism || "?", 200)}`,
     uiLinkMd(uiUrl, processInstanceId) ||
       `**实例：** #${processInstanceId} ${clip(instName || "", 40)}（${instState || "?"}）`,
     instName && uiUrl
@@ -306,6 +278,8 @@ export function diagnoseCard({
   ].filter(Boolean);
 
   const els = [md(lines.join("\n"))];
+  const story = String(narrative || "").trim();
+  if (story) els.push(md(clip(story, 1800)));
   if (evidenceLines.length) {
     els.push(
       md(
@@ -326,19 +300,11 @@ export function diagnoseCard({
     if (facing.length) {
       els.push(
         md(
-          "**定责/验数：**\n" +
+          "**核对：**\n" +
             facing.map((l) => `· ${clip(l, 140)}`).join("\n"),
         ),
       );
     }
-  }
-  if (fixes.length) {
-    els.push(
-      md(
-        "**现在怎么做：**\n" +
-          fixes.map((f, i) => `${i + 1}. ${clip(f, 140)}`).join("\n"),
-      ),
-    );
   }
   if (extraFailed.length) {
     els.push(
@@ -1183,6 +1149,7 @@ export function buildAlertCardFromReportFields(fields = {}) {
     fixes: classification?.fixes || [],
     dsReadonly: Boolean(dsReadonly),
     projectCode,
+    narrative: fields.narrative || "",
     allowAutoFix: isAuctionChainTask(
       task?.name,
       repoAnalysis?.relativePath || classification?.sqlFile || "",

@@ -169,12 +169,11 @@ async function main() {
       runProbeAgent: process.env.CURSOR_API_KEY
         ? async (prompt, { timeoutMs } = {}) => {
             const { Agent } = await import("@cursor/sdk");
-            const { buildAgentPromptOptions, buildDsOfflineMcpServers } =
+            const { buildAgentPromptOptions, buildChatMcpServers } =
               await import("../src/agent_runtime.mjs");
-            const mcpServers = buildDsOfflineMcpServers({
+            const mcpServers = buildChatMcpServers({
               projectCode,
               repoRoot: root,
-              allowWrite: false,
             });
             const opts = buildAgentPromptOptions({
               apiKey: process.env.CURSOR_API_KEY,

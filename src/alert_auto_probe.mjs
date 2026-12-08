@@ -26,7 +26,6 @@ export function needsAutoProbe(classification, logText = "") {
   const cat = String(classification?.category || "");
   if (cat === "分支跳过") return false;
   if (cat === "证据不足") return true;
-  // 质量类：人不应自己去查指标 — Agent/Bot 先查，结果写进「现在做」
   if (cat === "数据质量" || classification?.quality) return true;
   if (classification?.livy) return false;
   // HTTP 403 等已定责：外部修鉴权，不必再 Agent
@@ -36,74 +35,9 @@ export function needsAutoProbe(classification, logText = "") {
 }
 
 /**
- * Merge Agent output into classification.fixes — keep classic card layout.
- * Prefer 【已查】/【建议】/【现在做】 blocks; never dump whole agent essay as the card.
+ * Agent prose is the card body elsewhere. It must not rewrite fixes or buttons.
  */
-export function applyAgentFindingsToClassification(classification, agentText) {
-  if (!classification || !agentText) return classification;
-  const text = String(agentText).trim();
-  if (!text) return classification;
-
-  const section = (name) => {
-    const m = text.match(
-      new RegExp(`【${name}】\\s*([\\s\\S]*?)(?=\\n【|$)`),
-    );
-    return m ? m[1].trim() : "";
-  };
-
-  const checked =
-    section("已查") ||
-    (text.match(/\[已查\]\s*([^\n]+)/) || [])[1] ||
-    "";
-  const suggest = section("建议");
-  const doBlock = section("现在做");
-
-  const newFixes = [];
-  const probeLines = [];
-  if (checked) {
-    const line = checked.split(/\n/).map((l) => l.trim()).filter(Boolean)[0];
-    if (line) {
-      newFixes.push(line.startsWith("[已查]") ? line.slice(0, 180) : `[已查] ${line.slice(0, 160)}`);
-      probeLines.push(line.startsWith("已查") ? line : `已查：${line.slice(0, 140)}`);
-    }
-  }
-  if (suggest) {
-    const s = suggest.split(/\n/).map((l) => l.trim()).filter(Boolean)[0];
-    if (s) {
-      newFixes.push(
-        s.startsWith("[外部]") ? s.slice(0, 160) : `[外部] ${s.slice(0, 150)}`,
-      );
-    }
-  }
-  if (doBlock) {
-    const steps = doBlock.match(/^\s*\d+[.)、]\s*(.+)$/gm) || [];
-    for (const raw of steps) {
-      const body = raw.replace(/^\s*\d+[.)、]\s*/, "").trim();
-      if (!body) continue;
-      if (newFixes.some((f) => f.includes(body.slice(0, 36)))) continue;
-      if (/^\[已查\]/.test(body) && newFixes.some((f) => /^\[已查\]/.test(f))) continue;
-      newFixes.push(body.slice(0, 160));
-    }
-  }
-
-  const orig = classification.fixes || [];
-  const rerun = orig.find((f) => /一键重跑|重跑|YES/i.test(f));
-  if (rerun && !newFixes.some((f) => /一键重跑|重跑|YES/i.test(f))) {
-    newFixes.push(
-      /^\[Bot\]/.test(rerun) ? rerun : `[Bot] ${rerun.replace(/^恢复[：:]\s*/, "")}`,
-    );
-  }
-
-  if (newFixes.length) {
-    classification.fixes = newFixes.slice(0, 4);
-    classification.probeSource = "agent";
-    classification.probeLines = probeLines.slice(0, 2);
-    if (/不要重跑|禁止重跑|勿重跑/.test(text)) {
-      classification.allowRerun = false;
-    } else if (classification.allowRerun == null) {
-      classification.allowRerun = true;
-    }
-  }
+export function applyAgentFindingsToClassification(classification) {
   return classification;
 }
 
@@ -256,48 +190,34 @@ export function buildAutoProbeAgentPrompt({
   deepenNotes = [],
 } = {}) {
   const instId = inst?.id ?? task?.processInstanceId;
-  const logClip = String(logText || "").slice(-12000);
   const cat = String(classification?.category || "");
   const isQuality = cat === "数据质量" || Boolean(classification?.quality);
   const q = classification?.quality || {};
+  const logClip = String(logText || "");
+  const npeLike = /NullPointerException|\bNPE\b/i.test(logClip);
+  const dqcLike = isQuality || /matched:\s*false|QUALITY TASK/i.test(logClip);
 
   return [
-    "你是数仓 On-call 处置 Agent。目标：自己先把「现在做」里的排查跑完，把结果写回卡片，不要把查数甩给值班人。",
+    "你是数仓告警值班。自己读日志，有只读工具就用来核对，写成结论。",
+    "不要套分类标签或处置步骤模板，也不要执行重跑或强制成功。",
+    "查不到的数就写没查到，不要编造行数。",
     "",
-    "硬性规则：",
-    "1. 禁止「请你自己去查表/看日志/去 UI」。能查的必须用只读工具查完再输出。",
-    "2. 写操作禁止执行（禁止重跑/改阈值/改数）；只给 [外部]/[Bot] 建议。",
-    "3. 禁止输出【不要】章节；禁止「处理完后再跑」空话。",
-    "4. 不要输出完整告警卡长文；只输出下列短块，宿主会并进经典卡的「现在做」。",
-    "",
-    isQuality
+    npeLike
+      ? "日志里有 NPE。对照实例参数、实际查询的国家和空结果，自己判断原因。"
+      : "",
+    dqcLike
       ? [
-          "本单是数据质量门禁。你必须：",
-          `- 用 DataGrip/Hive 只读查表 ${q.table || "(从日志解析)"} 失败日分区相关指标（带 country + partition_day）`,
-          `- 对照期望 ${q.expected || "?"} 实际 ${q.actual || "?"}，判断：数据错 / 边界波动 / 阈值过紧`,
-          "然后只输出：",
-          "【已查】一两句：查了什么 + 数字结论（含分区）",
-          "【建议】修数 或 调阈值（写清建议区间/动作），前缀语义给 [外部]",
-          "【现在做】",
-          "1. [已查] …（可与上同）",
-          "2. [外部] …",
-          "3. [Bot] 点「一键重跑」→ 确认（QUALITY 叶子）",
+          q.table
+            ? `质量门禁相关表 ${q.table}，日志期望 ${q.expected || "?"}，实际 ${q.actual || "?"}。自己核对豁免国家和查询条件是否一致。`
+            : "这是质量门禁失败。自己核对豁免国家和查询条件是否一致。",
         ].join("\n")
-      : [
-          "必须先用只读 MCP：ds_get_log / ds_list_tasks / ds_diagnose，必要时 DataGrip。",
-          "只输出：",
-          "【已查】关键证据一行",
-          "【建议】[外部] 先修什么",
-          "【现在做】",
-          "1. [已查] …",
-          "2. [外部] …",
-          "3. [Bot] 点「一键重跑」→ 确认（若可重跑）",
-        ].join("\n"),
+      : isQuality
+        ? `质量表 ${q.table || "(从日志解析)"}。若要查数，用只读 SQL，带上 country 和 partition_day。期望 ${q.expected || "?"}，实际 ${q.actual || "?"}。`
+        : "调度日志用只读工具看。要核行数时用只读 SQL。",
     "",
     "## 已知上下文",
     `taskId=${task?.id} name=${task?.name || "?"} type=${task?.taskType || "?"}`,
     `processInstanceId=${instId} wf=${inst?.name || "?"} state=${inst?.state || "?"}`,
-    `初判类别=${cat || "?"} cause=${classification?.cause || "?"}`,
     `sqlFile=${classification?.sqlFile || "(none)"}`,
     q.table ? `quality.table=${q.table} expected=${q.expected} actual=${q.actual} field=${q.field || ""}` : "",
     deepenNotes?.length ? `deepen: ${deepenNotes.join("; ")}` : "",
@@ -307,7 +227,7 @@ export function buildAutoProbeAgentPrompt({
     "",
     "### 日志摘录",
     "```text",
-    logClip || "(empty)",
+    String(logText || "").slice(-12000) || "(empty)",
     "```",
   ]
     .filter((l) => l != null && l !== "")
@@ -347,7 +267,6 @@ export async function autoProbeAlert(ds, ctx = {}) {
       !classification.quality &&
       classification.category !== "上游失败" &&
       classification.category !== "分支跳过");
-  // Quality already gets deterministic [已查]; Agent only if still weak or caller forces deepen
   const wantActionAgent =
     stillWeak ||
     ((classification.category === "数据质量" || Boolean(classification.quality)) &&
@@ -364,39 +283,8 @@ export async function autoProbeAlert(ds, ctx = {}) {
     });
     try {
       agentText = await runProbeAgent(prompt, { timeoutMs });
-      if (agentText && String(agentText).trim()) {
-        applyAgentFindingsToClassification(classification, agentText);
-        // Fallback: agent returned prose without 【已查】— keep first actionable line
-        if (!classification.probeSource && /已查|建议|修数|调阈值/.test(agentText)) {
-          const first = String(agentText)
-            .split(/\n/)
-            .map((l) => l.trim())
-            .find((l) => l && !/^#/.test(l));
-          if (first) {
-            classification.fixes = [
-              `[已查] ${first.slice(0, 140)}`,
-              ...(classification.fixes || []).slice(0, 2),
-            ].slice(0, 4);
-            classification.probeSource = "agent";
-          }
-        }
-      }
     } catch (error) {
       deep.notes.push(`auto-probe agent failed: ${error.message}`);
-      if (classification.category === "证据不足") {
-        classification.verdict = "自动探查未完成，按元数据兜底";
-        classification.fixes = [
-          task?.processInstanceId
-            ? `发 /diagnose ${task.processInstanceId}（Bot 会再拉日志+任务列表定责）`
-            : "发 /diagnose <实例id>",
-          task?.id
-            ? `或点「看日志」后把末尾 Exception 贴回（Bot 会重出处置卡）`
-            : "打开任务日志末尾贴 Exception",
-        ];
-        classification.escalate = "diagnose 后仍无 Exception → 升级并贴实例任务列表";
-      } else if (classification.category === "数据质量") {
-        deep.notes.push("quality agent failed — keep playbook 查表 steps");
-      }
     }
   }
 

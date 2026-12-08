@@ -73,6 +73,8 @@ test("alertCard classic quality-style layout", () => {
       "[外部] 业务确认后调阈值下限，或核对当日回刷",
       "[Bot] 点「一键重跑」→ 确认（QUALITY 叶子）",
     ],
+    narrative:
+      "结论：贴阈值下沿，不是数量级异常。\n处理建议：\n1. 接受波动可以强制成功。",
     processInstanceId: 2333945,
     taskId: 11438719,
     taskName: "QUALITY TASK",
@@ -83,13 +85,9 @@ test("alertCard classic quality-style layout", () => {
     projectCode: "9892432515424",
   });
   const blob = JSON.stringify(c);
-  assert.match(blob, /原因/);
-  assert.match(blob, /判定/);
-  assert.match(blob, /类别/);
-  assert.match(blob, /成因/);
-  assert.match(blob, /报错/);
-  assert.match(blob, /现在做/);
-  assert.match(blob, /已查/);
+  assert.doesNotMatch(blob, /类别/);
+  assert.doesNotMatch(blob, /判定/);
+  assert.doesNotMatch(blob, /成因/);
   assert.match(blob, /一键重跑/);
   assert.match(blob, /🚨 工作流告警/);
   assert.doesNotMatch(blob, /处理完后/);
@@ -304,8 +302,9 @@ test("buildAlertCardFromReportFields / formatAlertCard", () => {
   };
   const card = formatAlertCard(fields);
   const text = formatAlertReport(fields);
-  assert.match(text, /原因：/);
-  assert.match(text, /现在做：/);
+  assert.match(text, /任务：#7/);
+  assert.doesNotMatch(text, /类别：/);
+  assert.doesNotMatch(text, /原因：/);
   assert.doesNotMatch(text, /【不要】/);
   // Default severity P2 → orange; P1 uses red
   assert.equal(card.header.template, "orange");
