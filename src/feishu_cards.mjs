@@ -4,6 +4,7 @@
  */
 
 import crypto from "node:crypto";
+import { clipSentence, sanitizeUserFacing } from "./alert_text.mjs";
 import {
   collectTopSqlRows,
   displaySqlName,
@@ -143,15 +144,26 @@ export function alertCard({
   const sev = String(severity || "P2").toUpperCase();
   const template = sev === "P1" ? "red" : sev === "P3" ? "green" : "orange";
 
+  const causeClean = sanitizeUserFacing(cause);
+  const verdictClean = sanitizeUserFacing(
+    String(verdict || "").replace(/^判定[：:]\s*/, "").trim(),
+  );
+  const mechanismClean = sanitizeUserFacing(mechanism);
+
   const lines = [];
-  if (cause) lines.push(`**原因：** ${clip(cause, 180)}`);
-  if (verdict) {
-    const v = String(verdict).replace(/^判定[：:]\s*/, "").trim();
-    lines.push(`**判定：** ${clip(v, 120)}`);
+  // 结论一段式：性质 + 严重度 + 一句话定性（判定优先，其次原因）
+  const headline = verdictClean || causeClean;
+  if (headline) {
+    const catTag = category ? `${category} · ` : "";
+    lines.push(`**结论：** ${catTag}${sev}｜${clipSentence(headline, 160)}`);
+  } else if (category) {
+    lines.push(`**结论：** ${category} · ${sev}`);
   }
-  if (category) lines.push(`**类别：** ${category}`);
-  if (mechanism && !sameText(mechanism, cause)) {
-    lines.push(`**成因：** ${clip(mechanism, 220)}`);
+  if (causeClean && verdictClean && !sameText(causeClean, verdictClean)) {
+    lines.push(`**原因：** ${clipSentence(causeClean, 180)}`);
+  }
+  if (mechanismClean && !sameText(mechanismClean, causeClean)) {
+    lines.push(`**成因：** ${clipSentence(mechanismClean, 220)}`);
   }
   if (uiUrl) lines.push(uiLinkMd(uiUrl));
   else if (processInstanceId) lines.push(uiLinkMd("", processInstanceId));
@@ -162,7 +174,7 @@ export function alertCard({
   }
   if (scriptLabel) lines.push(`**脚本：** ${scriptLabel}`);
   if (when) lines.push(`**时间：** ${when}`);
-  if (evidence) lines.push(`**报错：** ${clip(evidence, 140)}`);
+  if (evidence) lines.push(`**报错：** ${clipSentence(sanitizeUserFacing(evidence), 140)}`);
 
   const body = [md(lines.join("\n"))];
   if (repoLines?.length) {
@@ -176,7 +188,7 @@ export function alertCard({
       body.push(
         md(
           "**验数：**\n" +
-            facing.map((l) => `· ${clip(l, 140)}`).join("\n"),
+            facing.map((l) => `· ${clipSentence(sanitizeUserFacing(l), 140)}`).join("\n"),
         ),
       );
     }
@@ -189,15 +201,38 @@ export function alertCard({
     body.push(
       md(
         "**现在做：**\n" +
-          doLines.map((f, i) => `${i + 1}. ${clip(f, 160)}`).join("\n"),
+          doLines.map((f, i) => `${i + 1}. ${clipSentence(sanitizeUserFacing(f), 160)}`).join("\n"),
       ),
     );
   }
 
+  const isQualityAlert =
+    /质量|quality|dqc/i.test(String(category || "")) ||
+    /quality/i.test(String(taskName || ""));
+  const preferForceSuccess =
+    isQualityAlert && doLines.some((f) => /强制成功/.test(f));
   const forbidRerun =
     allowRerun === false ||
-    doLines.some((f) => /不要重跑|禁止重跑|勿重跑/i.test(f));
+    preferForceSuccess ||
+    doLines.some((f) => /不要重跑|禁止重跑|勿重跑|不建议.{0,8}重跑|不宜重跑/i.test(f));
   const actions = [];
+  // 质量类告警：DQC 误报/豁免的正确动作是强制成功（重跑只会再炸一次），按钮置首位
+  if (isQualityAlert && taskId && !dsReadonly) {
+    actions.push(
+      button({
+        label: "强制成功",
+        action: "force_success_request",
+        type: preferForceSuccess || forbidRerun ? "danger" : "default",
+        value: withProjectCode(
+          {
+            taskId: String(taskId),
+            processInstanceId: processInstanceId ? String(processInstanceId) : "",
+          },
+          projectCode,
+        ),
+      }),
+    );
+  }
   // Bot one-click first
   if (processInstanceId && !dsReadonly && !forbidRerun) {
     actions.push(

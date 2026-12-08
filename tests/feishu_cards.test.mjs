@@ -83,14 +83,19 @@ test("alertCard classic quality-style layout", () => {
     projectCode: "9892432515424",
   });
   const blob = JSON.stringify(c);
-  assert.match(blob, /原因/);
-  assert.match(blob, /判定/);
-  assert.match(blob, /类别/);
+  assert.match(blob, /结论/);
+  assert.match(blob, /数据质量 · P1｜数据质量阈值未过/);
   assert.match(blob, /成因/);
   assert.match(blob, /报错/);
   assert.match(blob, /现在做/);
   assert.match(blob, /已查/);
   assert.match(blob, /一键重跑/);
+  // 质量类告警必须有强制成功按钮，且排在重跑之前
+  assert.match(blob, /force_success_request/);
+  assert.ok(
+    blob.indexOf("force_success_request") < blob.indexOf("rerun_request"),
+    "force-success button should precede rerun",
+  );
   assert.match(blob, /🚨 工作流告警/);
   assert.doesNotMatch(blob, /处理完后/);
   assert.equal(c.header.template, "red");
@@ -303,7 +308,7 @@ test("buildAlertCardFromReportFields / formatAlertCard", () => {
   };
   const card = formatAlertCard(fields);
   const text = formatAlertReport(fields);
-  assert.match(text, /原因：/);
+  assert.match(text, /结论：SQL｜fail/);
   assert.match(text, /现在做：/);
   assert.doesNotMatch(text, /【不要】/);
   // Default severity P2 → orange; P1 uses red
@@ -542,3 +547,62 @@ function postJson(url, body) {
     req.end();
   });
 }
+
+test("alertCard suppresses rerun for DQC false-positive and puts force-success first", () => {
+  const c = alertCard({
+    cause: "质量校验 NPE：豁免生效但执行器仍查询",
+    verdict: "DQC 执行器缺陷导致误报",
+    category: "数据质量",
+    severity: "P3",
+    fixes: [
+      "[已查] vn 已在豁免名单，Athena 空结果触发 NPE",
+      "[Bot] 本次强制成功即可，不建议原样重跑（会再次 NPE）",
+    ],
+    processInstanceId: 2635506,
+    taskId: 13085221,
+    taskName: "QUALITY TASK",
+    dsReadonly: false,
+    projectCode: "9892432515424",
+  });
+  const blob = JSON.stringify(c);
+  // 强制成功在、重跑被抑制（fixes 建议强制成功 + 不建议重跑）
+  assert.match(blob, /force_success_request/);
+  assert.equal(blob.includes("rerun_request"), false);
+});
+
+test("alertCard non-quality failure keeps rerun and has no force-success", () => {
+  const c = alertCard({
+    cause: "Hive Tez 引擎执行失败",
+    category: "引擎/集群",
+    processInstanceId: 42,
+    taskId: 9,
+    taskName: "JDBC TASK",
+    dsReadonly: false,
+    projectCode: "1",
+  });
+  const blob = JSON.stringify(c);
+  assert.match(blob, /rerun_request/);
+  assert.equal(blob.includes("force_success_request"), false);
+});
+
+test("alertCard strips internal jargon and never truncates mid-sentence", () => {
+  const c = alertCard({
+    cause: "日志未抽出可定责报错（仅有退出码/框架 INFO）",
+    verdict: "证据不足（应由 auto-probe 补证）",
+    category: "证据不足",
+    mechanism:
+      "TestCaseSuiteRunner.java:241 对结果 Double.parseDouble 抛出 NPE；空结果无容错处理，豁免名单未生效。",
+    processInstanceId: 1,
+    taskId: 2,
+    dsReadonly: true,
+  });
+  const blob = JSON.stringify(c);
+  assert.equal(blob.includes("auto-probe"), false);
+  assert.equal(blob.includes("auto_probe"), false);
+  assert.equal(blob.includes("未抽出可定责报错"), false);
+  // mechanism 截断时必须在句子/分句边界（以 。；，、结尾 + …），不能出现裸半截词
+  const m = blob.match(/\*\*成因：\*\* ([^"]+)/);
+  if (m && m[1].endsWith("…")) {
+    assert.match(m[1], /[。；，、；,]…\\n?$|\\u3002…/);
+  }
+});

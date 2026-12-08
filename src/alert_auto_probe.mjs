@@ -3,6 +3,7 @@
  * a one-shot disposition — never "证据不足，请你自己去看日志".
  */
 
+import { clipSentence } from "./alert_text.mjs";
 import {
   classifyFailure,
   extractLogHighlights,
@@ -63,15 +64,15 @@ export function applyAgentFindingsToClassification(classification, agentText) {
   if (checked) {
     const line = checked.split(/\n/).map((l) => l.trim()).filter(Boolean)[0];
     if (line) {
-      newFixes.push(line.startsWith("[已查]") ? line.slice(0, 180) : `[已查] ${line.slice(0, 160)}`);
-      probeLines.push(line.startsWith("已查") ? line : `已查：${line.slice(0, 140)}`);
+      newFixes.push(line.startsWith("[已查]") ? clipSentence(line, 180) : `[已查] ${clipSentence(line, 160)}`);
+      probeLines.push(line.startsWith("已查") ? clipSentence(line, 160) : `已查：${clipSentence(line, 140)}`);
     }
   }
   if (suggest) {
     const s = suggest.split(/\n/).map((l) => l.trim()).filter(Boolean)[0];
     if (s) {
       newFixes.push(
-        s.startsWith("[外部]") ? s.slice(0, 160) : `[外部] ${s.slice(0, 150)}`,
+        s.startsWith("[外部]") ? clipSentence(s, 160) : `[外部] ${clipSentence(s, 150)}`,
       );
     }
   }
@@ -82,7 +83,7 @@ export function applyAgentFindingsToClassification(classification, agentText) {
       if (!body) continue;
       if (newFixes.some((f) => f.includes(body.slice(0, 36)))) continue;
       if (/^\[已查\]/.test(body) && newFixes.some((f) => /^\[已查\]/.test(f))) continue;
-      newFixes.push(body.slice(0, 160));
+      newFixes.push(clipSentence(body, 160));
     }
   }
 

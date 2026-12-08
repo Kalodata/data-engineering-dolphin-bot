@@ -358,10 +358,9 @@ test("format alert report is short and actionable", () => {
     },
     highlight: { purged: false, lines: [], evidence: [] },
   });
+  assert.match(text, /结论：引擎\/集群 · P2｜集群\/引擎抖动/);
   assert.match(text, /原因：/);
-  assert.match(text, /判定：/);
   assert.match(text, /现在做：/);
-  assert.match(text, /类别：/);
   assert.doesNotMatch(text, /【不要】/);
   assert.doesNotMatch(text, /处理完后/);
   assert.match(text, /a\.sql/);

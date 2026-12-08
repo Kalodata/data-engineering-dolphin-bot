@@ -16,6 +16,7 @@ import {
 import { enrichFailureContext } from "./deep_enrich.mjs";
 import { analyzeSqlAgainstFailure } from "./sql_repo_analysis.mjs";
 import { buildAlertCardFromReportFields } from "./feishu_cards.mjs";
+import { clipSentence, sanitizeUserFacing } from "./alert_text.mjs";
 import { needsAutoProbe, autoProbeAlert } from "./alert_auto_probe.mjs";
 
 /** Noise tasks that fire often but are not real workflow alerts. */
@@ -117,21 +118,31 @@ export function formatAlertReport({
 }) {
   const lines = [];
   lines.push("【工作流告警】");
-  const cause =
+  const cause = sanitizeUserFacing(
     classification?.cause ||
-    highlight?.cause ||
-    classification?.where ||
-    "任务失败（原因未解析到）";
-  lines.push(`原因：${cause}`);
-  if (classification?.verdict) {
-    const v = String(classification.verdict).replace(/^判定[：:]\s*/, "").trim();
-    lines.push(`判定：${v}`);
+      highlight?.cause ||
+      classification?.where ||
+      "任务失败（原因未解析到）",
+  );
+  const verdictClean = sanitizeUserFacing(
+    String(classification?.verdict || "").replace(/^判定[：:]\s*/, "").trim(),
+  );
+  const category = classification?.category || "?";
+  const sev = String(classification?.severity || "").toUpperCase();
+  // 结论一段式：类别 + 严重度 + 一句话定性（判定优先，其次原因）
+  const headline = verdictClean || cause;
+  lines.push(
+    `结论：${category}${sev ? ` · ${sev}` : ""}｜${clipSentence(headline, 160)}`,
+  );
+  if (verdictClean && cause && !sameAlertText(verdictClean, cause)) {
+    lines.push(`原因：${clipSentence(cause, 180)}`);
   }
-  lines.push(`类别：${classification?.category || "?"}`);
 
-  const mechanism = classification?.mechanism || classification?.where;
+  const mechanism = sanitizeUserFacing(
+    classification?.mechanism || classification?.where || "",
+  );
   if (mechanism && !sameAlertText(mechanism, cause)) {
-    lines.push(`成因：${clipAlert(mechanism, 200)}`);
+    lines.push(`成因：${clipSentence(mechanism, 200)}`);
   }
 
   const instId = inst?.id ?? task.processInstanceId;
@@ -157,7 +168,7 @@ export function formatAlertReport({
     (highlight?.purged ? highlight.summary : null);
   const err = rawEvidence ? String(rawEvidence).trim() : "";
   if (err && !sameAlertText(err, cause)) {
-    lines.push(`报错：${clipAlert(err, 120)}`);
+    lines.push(`报错：${clipSentence(sanitizeUserFacing(err), 140)}`);
   }
 
   const repoFacing = [
@@ -169,7 +180,7 @@ export function formatAlertReport({
     .slice(0, 3);
   if (repoFacing.length) {
     lines.push("验数：");
-    for (const l of repoFacing) lines.push(`· ${clipAlert(l, 140)}`);
+    for (const l of repoFacing) lines.push(`· ${clipSentence(sanitizeUserFacing(l), 140)}`);
   }
 
   const fixes = (classification?.fixes || [])
@@ -178,9 +189,16 @@ export function formatAlertReport({
     .slice(0, 4);
   lines.push("现在做：");
   if (fixes.length) {
-    fixes.forEach((f, i) => lines.push(`${i + 1}. ${clipAlert(f, 160)}`));
+    fixes.forEach((f, i) => lines.push(`${i + 1}. ${clipSentence(sanitizeUserFacing(f), 160)}`));
   } else if (!dsReadonly && instId && classification?.allowRerun !== false) {
-    lines.push(`1. [Bot] 点「一键重跑」→ 确认`);
+    const isQuality =
+      /质量|quality|dqc/i.test(String(classification?.category || "")) ||
+      /quality/i.test(String(task?.name || ""));
+    lines.push(
+      isQuality
+        ? `1. [Bot] 点「强制成功」→ 确认（质量类故障重跑会再次失败；若为真数据问题请先补数再重跑）`
+        : `1. [Bot] 点「一键重跑」→ 确认`,
+    );
   } else {
     lines.push("1. [Bot] 点「诊断」补证后再处置");
   }
