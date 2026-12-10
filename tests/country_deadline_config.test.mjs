@@ -22,6 +22,7 @@ test("ECS enables deadline alerts and the generic local template keeps them opt-
   assert.equal(typeof main.loadConfig, "function");
   const ecs = main.loadConfig(new URL("../config.ecs.example.json", import.meta.url).pathname);
   const example = main.loadConfig(new URL("../config.example.json", import.meta.url).pathname);
+  assert.equal(ecs.alertChatIds.has("oc_0608a5f17e3677f24e6f3409503c03b1"), true);
   assert.equal(ecs.countryDeadlineWatch.enabled, true);
   assert.equal(ecs.countryDeadlineWatch.chatId, ecs.boardPush.chatId);
   assert.equal(example.countryDeadlineWatch.enabled, false);

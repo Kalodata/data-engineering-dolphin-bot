@@ -401,6 +401,10 @@ export function loadConfig(configPath) {
   if (config.countryDeadlineWatch?.enabled && config.countryDeadlineWatch?.chatId) {
     config.alertChatIds.add(config.countryDeadlineWatch.chatId);
   }
+  // Auction alerts are pushed here; the same group must be able to @ the bot.
+  if (config.alertWatch?.auctionLiveChatId) {
+    config.alertChatIds.add(config.alertWatch.auctionLiveChatId);
+  }
 
   // Effective poll interval after webhook mode is known
   config.alertWatch.effectiveIntervalSeconds = resolveAlertPollIntervalSeconds(config);
