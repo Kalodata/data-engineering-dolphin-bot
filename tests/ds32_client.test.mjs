@@ -331,7 +331,7 @@ httpUrl: http://172.31.61.3/x, statusCode : 403, Must be: 200
 exitStatusCode:1
 `;
   const c = classifyFailure({
-    task: { id: 1, name: "触发采集验收", taskType: "HTTP", processInstanceId: 2 },
+    task: { id: 1, name: "HTTP TASK", taskType: "HTTP", processInstanceId: 2 },
     logText: log,
   });
   assert.equal(c.category, "HTTP下游");
@@ -355,17 +355,14 @@ exitStatusCode:1
     },
     logText: log,
   });
-  assert.equal(c.category, "HTTP下游");
-  assert.equal(c.severity, "P1");
-  assert.match(c.verdict || "", /403 鉴权/);
+  assert.equal(c.category, "非数仓");
+  assert.equal(c.allowRerun, false);
+  assert.match(c.verdict || "", /不推送/);
   assert.equal(c.http?.code, "403");
   assert.ok(c.facts.some((f) => /workPlanAccept.*→ HTTP 403/.test(f)));
   assert.ok(c.facts.some((f) => /dataDate=2026-10-22/.test(f)));
   assert.ok(!c.facts.some((f) => /secret-token|Authorization/i.test(f)));
-  assert.match(c.fixes[0], /^\[外部\].*(鉴权|200)/);
-  assert.ok(c.fixes.some((f) => /\[Bot\].*一键重跑/.test(f)));
-  assert.ok(!c.fixes.some((f) => /172\.31|http:\/\//i.test(f)));
-  assert.equal(c.allowRerun, true);
+  assert.ok(c.fixes.some((f) => /不推送/.test(f)));
 });
 
 test("formatFailedList includes next step", () => {

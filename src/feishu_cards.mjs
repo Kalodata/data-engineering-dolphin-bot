@@ -14,6 +14,7 @@ import {
   encodeSlowSqlOption,
 } from "./slow_sql_store.mjs";
 import { isAuctionChainTask } from "./cloud_code_fix.mjs";
+import { formatAlertNarrative } from "./alert_investigation.mjs";
 
 export function newNonce() {
   return crypto.randomBytes(12).toString("hex");
@@ -166,7 +167,8 @@ export function alertCard({
 
   const body = [];
   if (lines.length) body.push(md(lines.join("\n")));
-  const story = String(narrative || evidence || "").trim();
+  const rawStory = String(narrative || evidence || "").trim();
+  const story = formatAlertNarrative(rawStory) || rawStory;
   if (story) body.push(md(clip(story, 900)));
 
   const forbidRerun = allowRerun === false;
@@ -278,7 +280,8 @@ export function diagnoseCard({
   ].filter(Boolean);
 
   const els = [md(lines.join("\n"))];
-  const story = String(narrative || "").trim();
+  const rawStory = String(narrative || "").trim();
+  const story = formatAlertNarrative(rawStory) || rawStory;
   if (story) els.push(md(clip(story, 900)));
   if (!story && evidenceLines.length) {
     els.push(

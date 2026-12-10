@@ -4,6 +4,7 @@ import test from "node:test";
 import { alertCard } from "../src/feishu_cards.mjs";
 import {
   buildAlertInvestigationPrompt,
+  formatAlertNarrative,
   investigateAlert,
   normalizeInvestigationText,
 } from "../src/alert_investigation.mjs";
@@ -43,6 +44,35 @@ test("AI timeout still returns a body", async () => {
 
   const none = await investigateAlert({ logText: "" });
   assert.match(none.text, /没有拉到任务日志/);
+});
+
+test("heading essay collapses to three short lines", () => {
+  const text = formatAlertNarrative(`## 结论
+
+调度里节点已 FAILURE，不是误报：HTTP 在约 768ms 内返回 500。
+严重度：对数仓影响有限。
+
+## 根因与证据
+
+1. 实例参数和任务实际跑了什么
+
+- 流程实例：#2652212
+- 任务请求
+http://internal.example/workPlanAccept/updateFeishuTableStatus?token=abc
+
+HttpTask 要求 200，对端返回 500。
+
+## 处理建议
+
+1. 不要强制成功。
+2. 接口修好后再说。
+`);
+  assert.match(text, /^结论：/);
+  assert.match(text, /\n\n原因：/);
+  assert.match(text, /\n\n处理建议：/);
+  assert.match(text, /返回 500/);
+  assert.match(text, /不要强制成功/);
+  assert.doesNotMatch(text, /##|http:|token|严重度|实例参数/);
 });
 
 test("long write-up is cut on a line, not left as an essay", () => {

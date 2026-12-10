@@ -24,7 +24,7 @@ function isLeafFailure(task) {
 /** Categories that must not ship a "go look yourself" card. */
 export function needsAutoProbe(classification, logText = "") {
   const cat = String(classification?.category || "");
-  if (cat === "分支跳过") return false;
+  if (cat === "分支跳过" || cat === "非数仓") return false;
   if (cat === "证据不足") return true;
   if (cat === "数据质量" || classification?.quality) return true;
   if (classification?.livy) return false;

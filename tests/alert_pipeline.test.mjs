@@ -9,6 +9,7 @@ import {
   alertLogicalDedupeKey,
   claimAlert,
   claimAlertWithLogical,
+  claimHttpFailureWave,
 } from "../src/alert_dedupe.mjs";
 import {
   buildEvidenceAwareAlertPrompt,
@@ -79,6 +80,35 @@ test("claimAlert dedupes same key", () => {
   assert.equal(claimAlert(statePath, key).claimed, true);
   assert.equal(claimAlert(statePath, key).claimed, false);
   assert.equal(claimAlert(statePath, key, { ttlMs: 0 }).claimed, true);
+});
+
+test("HTTP 500 on the same path collapses across country workflows", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "alert-wave-"));
+  const statePath = path.join(dir, "dedupe.json");
+  const http = {
+    code: "500",
+    url: "http://internal.example/workPlanAccept/updateFeishuTableStatus?countryCode=de&token=secret",
+  };
+  const de = claimHttpFailureWave(statePath, {
+    taskName: "触发采集验收",
+    http,
+    dataDate: "2026-12-09",
+  });
+  const ie = claimHttpFailureWave(statePath, {
+    taskName: "触发采集验收",
+    http: { ...http, url: http.url.replace("countryCode=de", "countryCode=ie") },
+    dataDate: "2026-12-09",
+  });
+  const nextDay = claimHttpFailureWave(statePath, {
+    taskName: "触发采集验收",
+    http,
+    dataDate: "2026-12-10",
+  });
+  assert.equal(de.claimed, true);
+  assert.equal(ie.claimed, false);
+  assert.equal(nextDay.claimed, true);
+  assert.match(de.key, /updatefeishutablestatus/);
+  assert.doesNotMatch(de.key, /token|secret|countryCode/);
 });
 
 test("claimAlertWithLogical suppresses same wf+node retries with new taskId", () => {

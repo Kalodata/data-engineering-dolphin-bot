@@ -255,6 +255,20 @@ export function buildActionPlaybook({
     });
   }
 
+  if (cat === "非数仓") {
+    return pack({
+      mechanism: "非离线数仓环节",
+      cause: cause0 || "飞书验收状态回写失败",
+      verdict: "不推送",
+      severity: "P3",
+      allowRerun: false,
+      do: ["不推送告警", "接口侧处理，离线不要强制成功"],
+      dont: ["不要当数仓漏数"],
+      verify: [],
+      escalate: "",
+    });
+  }
+
   if (cat === "HTTP下游") {
     const http = signal.http || {};
     // Prefer structured parse; fall back to evidence / cause text
