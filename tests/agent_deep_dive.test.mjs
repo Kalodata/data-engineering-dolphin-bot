@@ -59,7 +59,7 @@ test("prompt builders include whitelist + ids", () => {
     }),
     /ds_diagnose/,
   );
-  assert.match(buildAlertExplorePrompt({ category: "证据不足" }), /结论/);
+  assert.match(buildAlertExplorePrompt({ category: "证据不足" }), /处理建议/);
   assert.doesNotMatch(
     buildDiagnoseDeepDivePrompt({ processInstanceId: 1, taskId: 2 }),
     /规则类别/,

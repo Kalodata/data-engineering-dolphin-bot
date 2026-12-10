@@ -14,6 +14,7 @@ import {
   encodeSlowSqlOption,
 } from "./slow_sql_store.mjs";
 import { isAuctionChainTask } from "./cloud_code_fix.mjs";
+import { formatAlertNarrative } from "./alert_investigation.mjs";
 
 export function newNonce() {
   return crypto.randomBytes(12).toString("hex");
@@ -166,8 +167,9 @@ export function alertCard({
 
   const body = [];
   if (lines.length) body.push(md(lines.join("\n")));
-  const story = String(narrative || evidence || "").trim();
-  if (story) body.push(md(clip(story, 1800)));
+  const rawStory = String(narrative || evidence || "").trim();
+  const story = formatAlertNarrative(rawStory) || rawStory;
+  if (story) body.push(md(clip(story, 900)));
 
   const forbidRerun = allowRerun === false;
   const actions = [];
@@ -278,9 +280,10 @@ export function diagnoseCard({
   ].filter(Boolean);
 
   const els = [md(lines.join("\n"))];
-  const story = String(narrative || "").trim();
-  if (story) els.push(md(clip(story, 1800)));
-  if (evidenceLines.length) {
+  const rawStory = String(narrative || "").trim();
+  const story = formatAlertNarrative(rawStory) || rawStory;
+  if (story) els.push(md(clip(story, 900)));
+  if (!story && evidenceLines.length) {
     els.push(
       md(
         "**证据：**\n" +
@@ -291,7 +294,7 @@ export function diagnoseCard({
       ),
     );
   }
-  if (repoLines.length) {
+  if (!story && repoLines.length) {
     const facing = repoLines
       .map((l) => String(l || "").trim())
       .filter(Boolean)
@@ -306,7 +309,7 @@ export function diagnoseCard({
       );
     }
   }
-  if (extraFailed.length) {
+  if (!story && extraFailed.length) {
     els.push(
       md(
         `**同实例另有失败：**\n` +

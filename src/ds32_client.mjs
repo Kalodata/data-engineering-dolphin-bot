@@ -914,6 +914,18 @@ const HTTP_FACT_PARAM_KEYS = [
   "tableId",
 ];
 
+/**
+ * Feishu acceptance callback. The HTTP 500 is the internal service, not a
+ * warehouse write, so the alert watcher must not page on it.
+ */
+export function isNonWarehouseTask({ task, http, logText = "" } = {}) {
+  const name = String(task?.name || "");
+  const url = String(http?.url || "");
+  const blob = `${name}\n${url}\n${logText}`;
+  if (/触发采集验收/.test(name)) return true;
+  return /\/workPlanAccept\/updateFeishuTableStatus/i.test(blob);
+}
+
 /** Parse HTTP task failure facts for complete localization. */
 export function parseHttpFailure(logText = "") {
   const log = String(logText || "");
@@ -1659,6 +1671,14 @@ export function classifyFailure({ task, logText = "", purged = false } = {}) {
     category = "执行失败";
     where = task?.name ? `任务「${task.name}」失败` : "任务失败";
     fixes.push("到 DS UI 打开该任务「查看日志」复制报错原文，再私聊贴给我");
+  }
+
+  if (isNonWarehouseTask({ task, http: signal.http, logText: log })) {
+    category = "非数仓";
+    where = "飞书验收回写失败，不是离线数仓环节，不推送";
+    fixes.length = 0;
+    fixes.push("不推送告警");
+    fixes.push("由 updateFeishuTableStatus 所属服务查 500；离线侧不要强制成功");
   }
 
   if (purged) {

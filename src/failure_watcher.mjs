@@ -12,6 +12,8 @@ import {
   alertLogicalDedupeKey,
   claimAlert,
   claimAlertWithLogical,
+  claimHttpFailureWave,
+  normalizeAlertNodeName,
 } from "./alert_dedupe.mjs";
 import { enrichFailureContext } from "./deep_enrich.mjs";
 import { analyzeSqlAgainstFailure } from "./sql_repo_analysis.mjs";
@@ -229,6 +231,7 @@ async function attachInvestigation(fields, options = {}, logText = "") {
         ...(fields.classification?.probeLines || []),
         ...alertFacingRepoLines(fields.repoAnalysis),
       ],
+      waveNote: fields.classification?.waveNote || "",
     });
   } catch {
     investigated = { text: "AI 探查未完成，告警已发出。点「看日志」或「诊断」。", source: "fallback" };
@@ -397,6 +400,35 @@ export function evaluateSelfHeal({
   return { action: "notify", reason: "not_healed", holdMinutes: effectiveHold };
 }
 
+function waveDataDate(classification) {
+  const vars = classification?.varsMap || {};
+  const fromVars = vars.data_date || vars.dataDate || vars.partition_day || "";
+  if (fromVars) return String(fromVars).slice(0, 10);
+  const param = (classification?.http?.params || []).find((p) =>
+    /^dataDate=/i.test(String(p)),
+  );
+  return param ? String(param).split("=")[1].slice(0, 10) : "";
+}
+
+/** Other country runs of the same node that failed in the same burst. */
+function httpWavePeers(task, pool, windowMinutes = 15) {
+  const name = normalizeAlertNodeName(task?.name);
+  const t0 = parseEndTimeMs(task);
+  if (!name) return [];
+  const win = windowMinutes * 60_000;
+  return (pool || []).filter((peer) => {
+    if (String(peer?.id) === String(task?.id)) return false;
+    if (normalizeAlertNodeName(peer?.name) !== name) return false;
+    const t1 = parseEndTimeMs(peer);
+    if (t0 == null || t1 == null) return true;
+    return Math.abs(t1 - t0) <= win;
+  });
+}
+
+export function isMutedAlertCategory(category) {
+  return category === "分支跳过" || category === "非数仓";
+}
+
 /** Count meaningful failures near this task end time (same incident window). */
 export function countNearbyFailures(task, pool = [], windowMinutes = 30) {
   const t0 = parseEndTimeMs(task);
@@ -557,14 +589,57 @@ export async function collectNewFailureAlerts(ds, options = {}) {
       purged: highlight.purged,
     });
     // Designed country/scope gate: FAILURE is routing, not a real outage — silence.
-    if (classification.category === "分支跳过") {
+    if (isMutedAlertCategory(classification.category)) {
       state.notified[String(task.id)] = now;
       skippedDesigned += 1;
       dirty = true;
       console.error(
-        `[alert-watch] designed-skip silenced task#${task.id} name=${task.name || "?"} wf#${task.processInstanceId}`,
+        `[alert-watch] muted ${classification.category} task#${task.id} name=${task.name || "?"} wf#${task.processInstanceId}`,
       );
       continue;
+    }
+
+    const wave = claimHttpFailureWave(
+      unifiedDedupePath,
+      {
+        taskName: task.name,
+        http: classification.http,
+        dataDate: waveDataDate(classification),
+      },
+      { now },
+    );
+    if (wave.apply && !wave.claimed) {
+      state.notified[String(task.id)] = now;
+      dirty = true;
+      console.error(
+        `[alert-watch] wave-dedupe skip task#${task.id} name=${task.name || "?"} wf#${task.processInstanceId}`,
+      );
+      continue;
+    }
+    if (wave.apply && wave.claimed) {
+      const peers = httpWavePeers(task, fresh);
+      for (const peer of peers) {
+        claimAlertWithLogical(
+          unifiedDedupePath,
+          {
+            taskId: peer.id,
+            processInstanceId: peer.processInstanceId,
+            taskName: peer.name,
+            state: "FAILURE",
+          },
+          { now },
+        );
+        state.notified[String(peer.id)] = now;
+      }
+      if (peers.length) {
+        classification.waveNote = [
+          `本任务 实例#${task.processInstanceId} 任务#${task.id}`,
+          ...peers
+            .slice(0, 12)
+            .map((p) => `实例#${p.processInstanceId || "?"} 任务#${p.id}`),
+        ].join("、");
+        dirty = true;
+      }
     }
 
     let agentText = null;
@@ -595,7 +670,7 @@ export async function collectNewFailureAlerts(ds, options = {}) {
     }
 
     // Branch-skip may appear only after deepen — silence then.
-    if (classification.category === "分支跳过") {
+    if (isMutedAlertCategory(classification.category)) {
       state.notified[String(task.id)] = now;
       skippedDesigned += 1;
       dirty = true;
@@ -829,15 +904,33 @@ export async function materializeTaskAlert(ds, event = {}, options = {}) {
     logText,
     purged: highlight.purged,
   });
-  if (classification.category === "分支跳过") {
+  if (isMutedAlertCategory(classification.category)) {
     return {
       taskId,
       processInstanceId: processInstanceId || task.processInstanceId,
-      category: "分支跳过",
+      category: classification.category,
       silenced: true,
       text: null,
       card: null,
     };
+  }
+
+  if (options.dedupePath) {
+    const wave = claimHttpFailureWave(options.dedupePath, {
+      taskName: task.name,
+      http: classification.http,
+      dataDate: waveDataDate(classification),
+    });
+    if (wave.apply && !wave.claimed) {
+      return {
+        taskId,
+        processInstanceId: processInstanceId || task.processInstanceId,
+        silenced: true,
+        reason: "wave_dedupe",
+        text: null,
+        card: null,
+      };
+    }
   }
 
   let agentText = null;
@@ -860,11 +953,11 @@ export async function materializeTaskAlert(ds, event = {}, options = {}) {
       // keep initial classification
     }
   }
-  if (classification.category === "分支跳过") {
+  if (isMutedAlertCategory(classification.category)) {
     return {
       taskId,
       processInstanceId: processInstanceId || task.processInstanceId,
-      category: "分支跳过",
+      category: classification.category,
       silenced: true,
       text: null,
       card: null,

@@ -27,6 +27,50 @@ export function normalizeAlertNodeName(name = "") {
  * Logical dedupe across DS auto-retries: same wf instance + same node name
  * (task instance id changes on each retry — task-only keys would re-alert).
  */
+/** Same HTTP failure fanned out across country workflows. */
+export const HTTP_WAVE_TTL_MS = 30 * 60 * 1000;
+
+/** `http:500:/workPlanAccept/updateFeishuTableStatus` — query string stays out of the key. */
+export function httpWaveSignature(http) {
+  const code = String(http?.code || "");
+  if (!/^[45]\d{2}$/.test(code)) return "";
+  const raw = String(http?.url || "").trim();
+  if (!raw) return "";
+  let pathname = "";
+  try {
+    pathname = new URL(raw).pathname || "";
+  } catch {
+    pathname = raw.split("?")[0].replace(/^https?:\/\/[^/]+/i, "");
+  }
+  pathname = pathname.replace(/\/+$/, "") || "/";
+  return `http:${code}:${pathname.toLowerCase()}`;
+}
+
+export function alertWaveDedupeKey({ taskName = "", signature = "", dataDate = "" } = {}) {
+  const node = normalizeAlertNodeName(taskName);
+  const sig = String(signature || "").trim().toLowerCase();
+  if (!node || !sig) return "";
+  const day = String(dataDate || "").trim().slice(0, 10);
+  return `wave:${node}|${sig}|${day || "nodate"}`;
+}
+
+/**
+ * First country in a burst wins. Later countries with the same node, HTTP
+ * status, path, and business day are duplicates for HTTP_WAVE_TTL_MS.
+ * @returns {{ apply: boolean, claimed: boolean, key: string }}
+ */
+export function claimHttpFailureWave(
+  statePath,
+  { taskName = "", http = null, dataDate = "" } = {},
+  { now = Date.now(), ttlMs = HTTP_WAVE_TTL_MS } = {},
+) {
+  const signature = httpWaveSignature(http);
+  const key = alertWaveDedupeKey({ taskName, signature, dataDate });
+  if (!key) return { apply: false, claimed: false, key: "" };
+  const claim = claimAlert(statePath, key, { now, ttlMs });
+  return { apply: true, claimed: claim.claimed, key };
+}
+
 export function alertLogicalDedupeKey({
   processInstanceId = null,
   taskName = "",

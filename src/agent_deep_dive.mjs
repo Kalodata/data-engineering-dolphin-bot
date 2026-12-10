@@ -45,9 +45,12 @@ export function buildDiagnoseDeepDivePrompt({
   projectCode = "",
   mcpNames = "ds-offline",
 } = {}) {
-  return `你是飞书运维 Bot 的诊断助手。自己读材料，有只读工具就用，写成给值班人看的结论。
-不要输出「类别 / 判定 / 成因」标签，不要套处置模板。
-不要改文件、commit，也不要执行重跑或强制成功。
+  return `你在飞书里写诊断正文。值班的人要能看完。自己读材料，有只读工具就用。
+排版固定三行纯文本，每行以「结论：」「原因：」「处理建议：」开头，每行最多两句。不要 Markdown 标题、加粗、编号、代码块，也不要贴 URL。
+结论：是不是真漏数、严不严重、实例现在是不是已经 SUCCESS。
+原因：直接机制。有期望值和实际值就写上。不要写重试时间线，不要贴栈。
+处理建议：要不要补数或重跑。要重跑就写「重跑 <实例id>」并说明范围；要放行就写「强制成功 任务 #<id>」。你不能替他点确认。
+不要用「类别 / 判定 / 成因」这种分类标签。不要罗列多天行数。不要改文件、commit，也不要执行重跑或强制成功。
 
 ${toolNote(mcpNames)}
 
@@ -56,7 +59,7 @@ ${toolNote(mcpNames)}
 已有材料：
 ${String(summary || "").slice(0, 1200)}
 
-用中文短写：结论、根因与证据、处理建议。飞书纯文本，不要 Markdown 表格。`;
+飞书纯文本，不要 Markdown 表格。`;
 }
 
 export function buildAlertExplorePrompt({
@@ -68,8 +71,9 @@ export function buildAlertExplorePrompt({
   projectCode = "",
   mcpNames = "ds-offline",
 } = {}) {
-  return `你是飞书运维 Bot 的告警探查助手。自己读告警和日志，有只读工具就用来核对，写成结论。
-不要输出「类别 / 判定 / 成因」标签。不要执行重跑、强制成功或改仓库。
+  return `你在飞书里写告警正文。值班的人要能看完。自己读告警和日志，有只读工具就用来核对。
+排版固定三行纯文本，每行以「结论：」「原因：」「处理建议：」开头，每行最多两句。结论写是不是真漏数、实例现在是否 SUCCESS；原因写直接机制，不要时间线和栈；处理建议写要不要重跑，要重跑就写「重跑 <实例id>」并说明范围。不要 Markdown 标题、加粗、编号、代码块和 URL。你不能替他点确认。
+不要用「类别 / 判定 / 成因」这种分类标签。不要罗列多天行数。不要执行重跑、强制成功或改仓库。
 
 ${toolNote(mcpNames)}
 
@@ -81,7 +85,7 @@ ${String(alertText || "").slice(0, 2500)}
 已有材料：
 ${String(evidenceBlock || "（无）").slice(0, 2000)}
 
-用中文短写：结论、根因与证据、处理建议。飞书纯文本，不要 Markdown 表格。`;
+飞书纯文本，不要 Markdown 表格。`;
 }
 
 export function buildSlowInterpretPrompt({

@@ -3861,14 +3861,16 @@ async function main() {
             });
           },
         });
-        if (alert?.silenced || alert?.category === "分支跳过") {
+        if (alert?.silenced || alert?.category === "分支跳过" || alert?.category === "非数仓") {
           markTaskNotified(config.alertWatch.statePath, alert.taskId);
           return {
             skipped: true,
             reason:
               alert.reason === "logical_dedupe"
                 ? "logical_dedupe"
-                : "designed_skip",
+                : alert.reason === "wave_dedupe"
+                  ? "wave_dedupe"
+                  : "designed_skip",
           };
         }
         if (!alert?.text && !alert?.card) return { skipped: true, reason: "no_card" };
