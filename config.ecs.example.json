@@ -1,7 +1,9 @@
 {
   "allowed_users": [],
   "allowed_chats": [],
-  "alert_chat_ids": [],
+  "alert_chat_ids": [
+    "oc_0608a5f17e3677f24e6f3409503c03b1"
+  ],
   "ds_project_code": "9892432515424",
   "ds_readonly": false,
   "sql_repo_path": "",
