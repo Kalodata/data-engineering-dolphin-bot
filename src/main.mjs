@@ -62,6 +62,7 @@ import {
   normalizeCloudRepoKey,
 } from "./agent_runtime.mjs";
 import { listDatabases, loadMetabaseEnv, metabaseHost } from "./metabase_client.mjs";
+import { waitForLiveRun } from "./run_liveness.mjs";
 import {
   shouldCloudCodeAnalyze,
   runCloudCodeAnalysis,
@@ -2386,10 +2387,11 @@ ${message.text}`;
 
   const answer = await runCursor(prompt, {
     model: config.model,
-    timeoutMs: 300_000,
     ...runtimeOpts,
     chatId: message.chatId,
     resumeChat: config.chatAgentResume !== false,
+    // 群聊和私聊同一条路径：有进展就继续，只有流静默或连接失败才停。
+    noTimeout: true,
   });
   pushChat(message.chatId, "user", message.text);
   pushChat(message.chatId, "assistant", answer);
@@ -2571,6 +2573,7 @@ async function runCursor(prompt, opts = {}) {
     chatId = null,
     resumeChat = false,
     autoCreatePR = false,
+    noTimeout = false,
   } = opts;
   if (!process.env.CURSOR_API_KEY) {
     throw new Error("CURSOR_API_KEY is required for chat / /alert / /ask（写在项目 .env）");
@@ -2593,13 +2596,23 @@ async function runCursor(prompt, opts = {}) {
         : ` cwd=${localCwd}`),
   );
 
-  const waitWithTimeout = (run, agentLabel = "Agent") => {
-    const waited = run.wait().then((result) => {
+  const watchChatRun = (run) =>
+    waitForLiveRun(run, { log: (line) => console.error(line) }).catch((error) => {
+      if (error?.liveness) return error.message;
+      throw error;
+    });
+
+  const waitForRun = (run) =>
+    run.wait().then((result) => {
       if (result?.status === "error") {
         return `Cursor run failed: ${result.result ?? result.id ?? "unknown error"}`;
       }
       return String(result?.result ?? "").trim();
     });
+
+  const waitWithTimeout = (run, agentLabel = "Agent") => {
+    if (noTimeout) return watchChatRun(run);
+    const waited = waitForRun(run);
     const timeout = new Promise((_, reject) => {
       setTimeout(async () => {
         try {
@@ -2688,6 +2701,20 @@ async function runCursor(prompt, opts = {}) {
     }
     return String(result.result ?? "").trim();
   });
+  if (noTimeout) {
+    const agent = await Agent.create(agentOpts);
+    try {
+      const liveRun = await agent.send(prompt, { model: resolvedModel });
+      return await watchChatRun(liveRun);
+    } finally {
+      try {
+        if (typeof agent.close === "function") agent.close();
+        else if (agent[Symbol.asyncDispose]) await agent[Symbol.asyncDispose]();
+      } catch {
+        // ignore
+      }
+    }
+  }
   const timeout = new Promise((_, reject) => {
     setTimeout(
       () =>
@@ -3981,6 +4008,7 @@ async function main() {
           ),
         ]).catch(async (error) => {
           console.error(`[msg-error] ${error.message} (+${Date.now() - started}ms)`);
+          if (/超时/.test(error.message)) return;
           try {
             await reply(
               message.messageId,
