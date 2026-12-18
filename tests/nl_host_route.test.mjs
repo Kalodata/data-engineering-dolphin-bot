@@ -2,9 +2,40 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  parseAgentCardCommand,
   parseNlHostCommand,
   parseSlowSqlMinutes,
 } from "../src/nl_host_route.mjs";
+
+test("accepts supported Agent card commands with validated arguments", () => {
+  const projects = ["tiktok", "shopee"];
+  assert.deepEqual(parseAgentCardCommand('{"feishu_command":"board","args":[]}', projects), ["/board"]);
+  assert.deepEqual(parseAgentCardCommand('{"feishu_command":"progress","args":[]}', projects), ["/progress"]);
+  assert.deepEqual(parseAgentCardCommand('{"feishu_command":"progress","args":["US"]}', projects), ["/progress", "us"]);
+  assert.deepEqual(
+    parseAgentCardCommand('```json\n{"feishu_command":"board","args":["shopee"]}\n```', projects),
+    ["/board", "shopee"],
+  );
+});
+
+test("keeps prose and invalid Agent command payloads out of command dispatch", () => {
+  const projects = ["tiktok", "shopee"];
+  for (const answer of [
+    "美国仍在等待上游采集完成。",
+    '/board',
+    '建议使用 {"feishu_command":"board","args":[]}',
+    '{"feishu_command":"board","args":["2026-12-17"]}',
+    '{"feishu_command":"board","args":["us"]}',
+    '{"feishu_command":"progress","args":["tiktok","vn"]}',
+    '{"feishu_command":"progress","args":[42]}',
+    '{"feishu_command":"progress","args":[],"extra":true}',
+    '{"feishu_command":"progress"}',
+    '{"feishu_command":"rerun","args":["123"]}',
+    '{"feishu_command":"progress","args":["us"]',
+  ]) {
+    assert.equal(parseAgentCardCommand(answer, projects), null, answer);
+  }
+});
 
 test("parseNlHostCommand maps write intents to slash", () => {
   assert.deepEqual(parseNlHostCommand("重跑 123"), ["/rerun", "123"]);
