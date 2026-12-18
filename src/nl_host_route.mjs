@@ -33,3 +33,29 @@ export function parseNlHostCommand(text, ctx = {}) {
   });
   return resolved?.command || null;
 }
+
+/** Accept a complete Agent response containing a supported read-only card command. */
+export function parseAgentCardCommand(answer, projectKeys = []) {
+  const text = String(answer ?? "").trim();
+  const payload = text.match(/^```json\s+([\s\S]+?)\s*```$/i)?.[1] ?? text;
+  if (!payload.startsWith("{")) return null;
+
+  let result;
+  try {
+    result = JSON.parse(payload);
+  } catch {
+    return null;
+  }
+  const { feishu_command: command, args } = result;
+  if (command !== "progress" && command !== "board") return null;
+  if (Object.keys(result).length !== 2 || !Array.isArray(args) || args.length > 1) return null;
+  if (args.length === 0) return [`/${command}`];
+
+  const [arg] = args;
+  if (typeof arg !== "string") return null;
+  const key = arg.toLowerCase();
+  if (projectKeys.includes(key) || (command === "progress" && /^[a-z]{2}$/.test(key))) {
+    return [`/${command}`, key];
+  }
+  return null;
+}

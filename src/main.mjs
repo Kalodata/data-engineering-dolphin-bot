@@ -39,7 +39,7 @@ import { applyPlaybookToClassification } from "./alert_playbook.mjs";
 import { enrichFailureContext } from "./deep_enrich.mjs";
 import { analyzeSqlAgainstFailure } from "./sql_repo_analysis.mjs";
 import { resolveCountryCode } from "./country_code.mjs";
-import { parseNlHostCommand } from "./nl_host_route.mjs";
+import { parseAgentCardCommand, parseNlHostCommand } from "./nl_host_route.mjs";
 import { createSessionStore } from "./session_context.mjs";
 import {
   resolveChatEnrichment,
@@ -2325,6 +2325,7 @@ async function handleChat(config, message, enrich = null) {
     .join("\n");
   const sessionBlock = sessions.formatForPrompt(message.chatId);
   const snap = sessions.snapshot(message.chatId);
+  const projectKeys = Object.keys(KNOWN_PROJECTS);
   const enrichBlock = enrich
     ? buildEnrichmentPromptBlock(enrich, snap)
     : buildEnrichmentPromptBlock(resolveChatEnrichment(message.text, snap), snap);
@@ -2348,12 +2349,21 @@ async function handleChat(config, message, enrich = null) {
     : "";
 
   const prompt = `你是通过飞书接入的 Cursor Agent（体验尽量接近 IDE 里连续对话）。
-用户说法不固定：自行理解意图，用已有只读 MCP 工具组合完成。
-查 DolphinScheduler 必须优先调用 MCP 工具 ds_*（ds-offline），不要声称没有 DS 工具。
+用户说法不固定，先理解本轮意图，判断是否能用下列宿主卡片完整回答。
 用中文简洁回答。
 
+【先选择宿主命令】
+- progress：查看当前在跑的工作流、运行到了哪一阶段。无参数时查当前项目，也可传一个两位国家代码或项目别名。
+- board：查看当前看板，包含各国的完成、在跑、未开始等状态。默认当前项目，也可传一个项目别名。
+- 项目别名：${projectKeys.join("、")}。只有明确指定时才传项目，不要猜测。
+- 「状态如何」「运行到哪了」如果是在问当前调度进度，返回 {"feishu_command":"progress","args":[]}。
+- 「美国跑到哪一步了」返回 {"feishu_command":"progress","args":["us"]}。
+- 「查看今天各国进度」是在问当天排程的各国总览，返回 {"feishu_command":"board","args":[]}。
+- 命令能完整回答时，只返回上面格式的 JSON，宿主会查询并发送飞书卡片。先判断再查，匹配成功时不调用 MCP、不输出解释。
+- 有历史日期、指定实例、原因分析、对比、写操作，或卡片无法完整回答时，按下面要求正常回复，不返回命令 JSON。
+
 【自然语言体验硬约束】
-- 禁止用「请使用 /slow」「请用 /diagnose」结束对话；列表类已由宿主处理，你负责解释、对比、根因、优化建议
+- 未命中卡片时，查 DolphinScheduler 优先调用 MCP 工具 ds_*（ds-offline）。禁止用「请使用 /slow」「请用 /diagnose」结束对话
 - 能查就先查；只缺关键槽（国家/日期/实例）时最多追问一句
 - 同主题多轮：沿用会话状态与工具结果，不要每次重做整表排行
 
@@ -2379,7 +2389,7 @@ async function handleChat(config, message, enrich = null) {
 - 不要 commit/push/删数据/开 PR；禁止建议改工作流定义
 - 不输出 token、密码、完整 JDBC 连接串
 
-${enrichBlock ? `${enrichBlock}\n` : ""}
+${enrichBlock ? `【以下补充规则仅用于文字答复】\n${enrichBlock}\n` : ""}
 ${sessionBlock ? `${sessionBlock}\n` : ""}
 ${historyBlock ? `## 近期对话\n${historyBlock}\n` : ""}
 ## 用户本轮
@@ -2393,10 +2403,17 @@ ${message.text}`;
     // 群聊和私聊同一条路径：有进展就继续，只有流静默或连接失败才停。
     noTimeout: true,
   });
+  const command = parseAgentCardCommand(answer, projectKeys);
+  let response = answer;
+  if (command) {
+    console.error(`[nl-agent] → ${command.join(" ")}`);
+    response = await runCommand(config, command, message);
+  } else {
+    sessions.ingestIdsFromText(message.chatId, answer);
+  }
   pushChat(message.chatId, "user", message.text);
-  pushChat(message.chatId, "assistant", answer);
-  sessions.ingestIdsFromText(message.chatId, answer);
-  return answer;
+  pushChat(message.chatId, "assistant", replyToHistoryText(response));
+  return response;
 }
 
 function pushChat(chatId, role, text) {
