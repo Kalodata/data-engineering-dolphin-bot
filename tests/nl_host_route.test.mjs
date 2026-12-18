@@ -51,7 +51,9 @@ test("parseNlHostCommand maps write intents to slash", () => {
 });
 
 test("parseNlHostCommand maps high-confidence reads", () => {
-  assert.deepEqual(parseNlHostCommand("各国天级进度"), ["/board"]);
+  assert.deepEqual(parseNlHostCommand("各国天级看板"), ["/board"]);
+  assert.deepEqual(parseNlHostCommand("各国天级进度"), ["/progress"]);
+  assert.deepEqual(parseNlHostCommand("各国进度"), ["/progress"]);
   assert.deepEqual(parseNlHostCommand("最近失败"), ["/failed"]);
   assert.deepEqual(parseNlHostCommand("诊断 1939974"), ["/diagnose", "1939974"]);
   assert.deepEqual(parseNlHostCommand("id分区进度"), ["/progress", "id"]);

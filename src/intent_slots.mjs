@@ -317,7 +317,7 @@ export function resolveHostIntent(text, session = {}) {
   }
 
   // --- high-confidence reads ---
-  if (/^(各国天级(进度)?|天级看板|各国进度)$/i.test(t) || /^board$/i.test(t)) {
+  if (/^(各国天级|各国(?:天级)?看板|天级看板|board)$/i.test(t)) {
     return hit("board", ["/board"], {});
   }
   if (/^(最近失败|失败列表)$/i.test(t) || /^failed$/i.test(t)) {
@@ -346,7 +346,7 @@ export function resolveHostIntent(text, session = {}) {
     const c = resolveCountryCode(m[1]);
     if (c) return hit("progress", ["/progress", c], { country: c });
   }
-  if (/^(在跑(什么)?|进度|正在运行)$/i.test(t) || /^progress$/i.test(t)) {
+  if (/^(在跑(什么)?|(?:各国(?:天级)?)?进度|正在运行|progress)$/i.test(t)) {
     return hit("progress", ["/progress"], {});
   }
   m = t.match(/^(进度|在跑|progress)\s+([a-z]{2})\s*$/i);

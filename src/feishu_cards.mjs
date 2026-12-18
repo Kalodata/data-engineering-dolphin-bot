@@ -105,7 +105,7 @@ export function welcomeCard({ dsReadonly = true } = {}) {
       hr(),
       md(
         "**快捷说法 / 命令**：\n" +
-          "· 「各国天级进度」或 `/board`\n" +
+          "· 「各国天级看板」或 `/board`\n" +
           "· 「id分区进度」或 `/progress id`（vn/th/my/…）\n" +
           "· 「最近失败」· 「诊断 1939974」· 「重跑」",
       ),
