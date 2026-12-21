@@ -10,7 +10,7 @@ function instance(country, state, id = 1, dataDate = "2026-11-16", startTime = "
     globalParams: JSON.stringify([{ prop: "country_code", value: country }, { prop: "data_date", value: dataDate }]) };
 }
 
-function setup(t, { countries = ["de"], rows = [], now = "2026-11-17T07:40:00Z", userCount = 2 } = {}) {
+function setup(t, { countries = ["de"], rows = [], now = "2026-11-17T05:40:00Z", userCount = 2 } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "country-urgent-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const sent = [], urged = [], logs = [];
@@ -35,14 +35,14 @@ function setup(t, { countries = ["de"], rows = [], now = "2026-11-17T07:40:00Z",
   };
 }
 
-test("European missing-start alert waits until exactly Beijing 15:40", async (t) => {
-  const h = setup(t, { now: "2026-11-17T07:39:59Z" });
+test("European missing-start alert waits until exactly Beijing 13:40", async (t) => {
+  const h = setup(t, { now: "2026-11-17T05:39:59Z" });
   await h.watcher.tick();
   assert.equal(h.sent.length, 0);
-  h.time("2026-11-17T07:40:00Z");
+  h.time("2026-11-17T05:40:00Z");
   await h.watcher.tick();
   assert.equal(h.sent.length, 1);
-  assert.match(h.sent[0].text, /DE.*2026-11-16.*超时未开始.*北京时间 15:40/);
+  assert.match(h.sent[0].text, /DE.*2026-11-16.*超时未开始.*北京时间 13:40/);
   assert.equal(h.urged.length, 1);
   assert.match(h.sent[0].text, /^<at user_id="all"><\/at>\n/);
   assert.match(h.sent[0].text, /应用内加急＋短信/);
@@ -84,6 +84,30 @@ const runningPrecheck = {
   id: 81, name: "前置检测", taskType: "SUB_PROCESS", state: "RUNNING_EXECUTION", flag: "YES",
   startTime: "2026-11-17 11:01:03",
 };
+
+test("Brazil alerts at São Paulo 14:00 for precheck and 21:00 for completion", async (t) => {
+  const h = setup(t, {
+    countries: ["br"],
+    now: "2026-11-17T16:59:59Z",
+    rows: [instance("br", "RUNNING_EXECUTION")],
+  });
+  h.ds.listTaskInstances = async () => ({ totalList: [runningPrecheck], total: 1 });
+
+  await h.watcher.tick();
+  assert.equal(h.sent.length, 0);
+  h.time("2026-11-17T17:00:00Z");
+  await h.watcher.tick();
+  assert.equal(h.sent.length, 1);
+  assert.match(h.sent[0].text, /BR.*2026-11-16.*前置检测.*当地时间 14:00/);
+
+  h.time("2026-11-17T23:59:59Z");
+  await h.watcher.tick();
+  assert.equal(h.sent.length, 1);
+  h.time("2026-11-18T00:00:00Z");
+  await h.watcher.tick();
+  assert.equal(h.sent.length, 2);
+  assert.match(h.sent[1].text, /BR.*2026-11-16.*超时未完成.*当地时间 21:00/);
+});
 
 test("US precheck sends SMS at New York 08:00 and shows 08:00 in the alert", async (t) => {
   const h = setup(t, { countries: ["us"], now: "2026-11-17T12:59:59Z", rows: [
@@ -184,7 +208,7 @@ test("same-country date/type is deduplicated across ticks and process restart", 
   await restarted.tick();
   assert.equal(h.sent.length, 1);
   assert.equal(h.urged.length, 1);
-  h.time("2026-11-18T07:40:00Z");
+  h.time("2026-11-18T05:40:00Z");
   await restarted.tick();
   assert.equal(h.sent.length, 2);
 });

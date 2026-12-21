@@ -10,7 +10,11 @@ export const COUNTRY_TZ = {
 };
 
 export const DAILY_COUNTRIES = Object.keys(COUNTRY_TZ).sort();
-const PRECHECK_DEADLINE_HOUR = 8;
+const EUROPE_START_DEADLINE = [13, 40];
+const COMPLETION_DEADLINES = {
+  br: [21, 0],
+  id: [15, 10],
+};
 export const EU_COUNTRIES = new Set([
   "at", "be", "cz", "de", "es", "fr", "gb", "gr", "hu", "ie", "it", "nl", "pl", "pt",
 ]);
@@ -52,7 +56,7 @@ export function getScheduledStartUTC(country, dataDate) {
 
 export function getStartDeadlineUTC(country, dataDate) {
   if (EU_COUNTRIES.has(country)) {
-    return localTimeUTC("Asia/Shanghai", shiftDate(dataDate, 1), 15, 40);
+    return localTimeUTC("Asia/Shanghai", shiftDate(dataDate, 1), ...EUROPE_START_DEADLINE);
   }
   const scheduled = getScheduledStartUTC(country, dataDate);
   return scheduled ? new Date(scheduled.getTime() + 10 * 60_000) : null;
@@ -60,18 +64,22 @@ export function getStartDeadlineUTC(country, dataDate) {
 
 export function getCompletionDeadlineUTC(country, dataDate) {
   if (!COUNTRY_TZ[country] || !dataDate) return null;
-  return localTimeUTC(COUNTRY_TZ[country], shiftDate(dataDate, 1), country === "id" ? 15 : 13, 10);
+  const [hour, minute] = COMPLETION_DEADLINES[country] ?? [13, 10];
+  return localTimeUTC(COUNTRY_TZ[country], shiftDate(dataDate, 1), hour, minute);
 }
 
 export function getPrecheckDeadlineUTC(country, dataDate) {
   if (!COUNTRY_TZ[country] || !dataDate) return null;
-  return localTimeUTC(COUNTRY_TZ[country], shiftDate(dataDate, 1), PRECHECK_DEADLINE_HOUR);
+  return localTimeUTC(COUNTRY_TZ[country], shiftDate(dataDate, 1), country === "br" ? 14 : 8);
 }
 
-export function getPrecheckDeadlineLabel() {
-  return `当地时间 ${String(PRECHECK_DEADLINE_HOUR).padStart(2, "0")}:00`;
+export function getLocalDeadlineLabel(country, deadline) {
+  const time = new Intl.DateTimeFormat("en-GB", {
+    timeZone: COUNTRY_TZ[country], hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).format(deadline);
+  return `当地时间 ${time}`;
 }
 
 export function getStartDeadlineLabel(country) {
-  return EU_COUNTRIES.has(country) ? "北京时间 15:40" : "当地时间 02:10";
+  return EU_COUNTRIES.has(country) ? `北京时间 ${EUROPE_START_DEADLINE.join(":")}` : "当地时间 02:10";
 }
