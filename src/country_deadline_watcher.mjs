@@ -5,7 +5,7 @@ import { getGlobalParam, normalizeDataDate } from "./ds32_client.mjs";
 import {
   COUNTRY_TZ, DAILY_COUNTRIES, getCountryDataDate,
   getStartDeadlineUTC, getCompletionDeadlineUTC, getStartDeadlineLabel,
-  getPrecheckDeadlineUTC, getPrecheckDeadlineLabel,
+  getPrecheckDeadlineUTC, getLocalDeadlineLabel,
   dateInTimeZone, shiftDate,
 } from "./country_schedule.mjs";
 
@@ -118,12 +118,12 @@ function dueChecks(config, now) {
 function alertLine(check, inst, precheck) {
   const prefix = `${check.country.toUpperCase()} · 数据日 ${check.dataDate}`;
   if (check.kind === "not_started") return `${prefix} · 超时未开始 · 截止 ${getStartDeadlineLabel(check.country)}`;
+  const deadlineLabel = getLocalDeadlineLabel(check.country, check.deadline);
   if (check.kind === "precheck_running") {
-    return `${prefix} · 前置检测仍在运行 · 截止${getPrecheckDeadlineLabel()} · 实例 #${inst.id} · 节点 #${precheck.id}`;
+    return `${prefix} · 前置检测仍在运行 · 截止${deadlineLabel} · 实例 #${inst.id} · 节点 #${precheck.id}`;
   }
-  const hour = check.country === "id" ? "15:10" : "13:10";
   const status = inst ? `${inst.state} · 实例 #${inst.id}` : "未开始（未找到实例）";
-  return `${prefix} · 超时未完成 · 截止当地时间 ${hour} · 当前 ${status}`;
+  return `${prefix} · 超时未完成 · 截止${deadlineLabel} · 当前 ${status}`;
 }
 
 /** One tick is also usable for an explicit one-off check; no timer or network runs on import. */
